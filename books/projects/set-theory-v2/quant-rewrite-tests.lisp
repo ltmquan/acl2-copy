@@ -1,0 +1,274 @@
+; License: A 3-clause BSD license.  See the LICENSE file distributed with ACL2.
+
+; Tests of quant-rewrite.lisp: rewriting inside quantifiers and set-builders.
+
+(in-package "ZF")
+
+(include-book "quant-rewrite")
+(include-book "std/testing/must-fail" :dir :system)
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;; Tests
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+;;; Pointwise: both sides are the same after rewriting the bodies.
+
+; The zsub inside the exists is rewritten by its comprehension rule.  The left
+; quantifier is dom's (dom$exists, matched with (zsub q r (consp q)) for its
+; argument); the right one gets a function by elaboration, and the rewritten
+; left body matches it.
+(thmz (equal (exists p (and (in p (zsub q r (consp q)))
+                            (equal x (car p))))
+             (exists p (and (in p r) (consp p) (equal x (car p)))))
+      :hints ((quant-rewrite)))
+
+; The same for forall.  The rewriter returns the body as nested ifs, which
+; matches the implies of the right side after normalization.
+(thmz (equal (forall p (implies (in p (zsub q r (consp q)))
+                                (in (car p) a)))
+             (forall p (implies (and (in p r) (consp p))
+                                (in (car p) a))))
+      :hints ((quant-rewrite)))
+
+; Two bound variables.
+(thmz (equal (exists (p u) (and (in p (zsub q r (consp q))) (in u p)))
+             (exists (p u) (and (in p r) (consp p) (in u p))))
+      :hints ((quant-rewrite)))
+
+; The body no longer mentions the bound variable after rewriting.
+(thmz (equal (exists y (and (in a b) (equal (car (cons a y)) a)))
+             (in a b))
+      :hints ((quant-rewrite)))
+
+; Two calls whose bodies rewrite to the same formula, which has no function:
+; one call becomes the other.
+(thmz (equal (exists p (and (in p (zsub q r (consp q))) (in (car p) a)))
+             (exists p (and (in p (zsub q r (consp q)))
+                            (in p (zsub q r (consp q)))
+                            (in (car p) a))))
+      :hints ((quant-rewrite)))
+
+;;; In-dom
+
+; Pointwise only: the exists of dom is rewritten to
+;   (exists p (and (in p r) (consp p) (equal x (car p)))),
+; which has no function yet, so the hint reports it (with a defquants event to
+; define it) and the proof fails.
+(acl2::must-fail
+ (defthmz in-dom-pointwise
+   (equal (in x (dom r))
+          (exists y (in (cons x y) r)))
+   :hints ((quant-rewrite))))
+
+; Once the function exists, the pointwise rewrite gives the checkpoint
+;   (equal (exists p1 (and (in p1 r) (consp p1) (equal x (car p1))))
+;          (exists y1 (in (cons x y1) r))),
+; (see the output of the second failure below), which coi's hints do not
+; prove, as the quantifiers are under equal.
+(defquants (exists p (and (in p r) (consp p) (equal x (car p)))))
+
+(acl2::must-fail
+ (defthmz in-dom-pointwise
+   (equal (in x (dom r))
+          (exists y (in (cons x y) r)))
+   :hints ((quant-rewrite))))
+
+; With-quant-functions runs the pre-pass: the formula reported by the first
+; attempt gets a function (zq$n), and then the event is run.  Here the
+; rewritten goal, an equality of booleans, is split into two implications,
+; which coi's hints prove.  (The formula is ran's analogue of the one above,
+; which has no function yet.)
+
+(defthmd equal-booleans-as-implies
+  (implies (and (booleanp a) (booleanp b))
+           (equal (equal a b)
+                  (and (implies a b) (implies b a)))))
+
+(with-quant-functions
+ (defthmz in-ran-pointwise
+   (equal (in y (ran r))
+          (exists x (in (cons x y) r)))
+   :hints ((quant-rewrite)
+           ("Subgoal 2" :in-theory (enable equal-booleans-as-implies))
+           (quant::skosimp)
+           (quant::inst?))))
+
+; With the laws: pair splitting (p := (cons a b), from (consp p)) and then the
+; one-point rule (a := x, from (equal x a)) turn the exists of dom into
+; (exists y (in (cons x y) r)), and the theorem is proved outright.
+(defthmz in-dom
+  (equal (in x (dom r))
+         (exists y (in (cons x y) r)))
+  :hints ((quant-rewrite-laws)))
+
+; The same for ran, with the one-point rule on the second component.
+(defthmz in-ran
+  (equal (in y (ran r))
+         (exists x (in (cons x y) r)))
+  :hints ((quant-rewrite-laws)))
+
+;;; The one-point rule for forall.
+(thmz (equal (forall y (implies (and (in y b) (equal y (car x)))
+                                (in y c)))
+             (implies (in (car x) b) (in (car x) c)))
+      :hints ((quant-rewrite-laws)))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;; Nested quantifiers
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+; Forall over exists: the inner exists has the outer bound variable x among
+; its arguments.  It is rewritten (zsub comprehension) and replaced inside the
+; body of the forall, and the forall then matches the right side.  The
+; justification goal of the forall has the inner exists at the witness of the
+; forall, where the hint rewrites and justifies it in turn.
+(thmz (equal (forall x (implies (in x a)
+                                (exists p (and (in p (zsub q r (consp q)))
+                                               (equal x (car p))))))
+             (forall x (implies (in x a)
+                                (exists p (and (in p r) (consp p)
+                                               (equal x (car p)))))))
+      :hints ((quant-rewrite)))
+
+; Exists over forall.
+(thmz (equal (exists x (and (in x a)
+                            (forall p (implies (in p (zsub q r (consp q)))
+                                               (in (car p) x)))))
+             (exists x (and (in x a)
+                            (forall p (implies (and (in p r) (consp p))
+                                               (in (car p) x))))))
+      :hints ((quant-rewrite)))
+
+; Three levels.
+(thmz (equal (forall x (implies (in x a)
+                                (exists y (and (in y b)
+                                               (forall p
+                                                 (implies
+                                                  (in p (zsub q r (consp q)))
+                                                  (in (cons x y) p)))))))
+             (forall x (implies (in x a)
+                                (exists y (and (in y b)
+                                               (forall p
+                                                 (implies
+                                                  (and (in p r) (consp p))
+                                                  (in (cons x y) p))))))))
+      :hints ((quant-rewrite)))
+
+; The same inner call in two places.
+(thmz (equal (forall x (implies (in x a)
+                                (or (exists p (and (in p (zsub q r (consp q)))
+                                                   (equal x (car p))))
+                                    (and (in x b)
+                                         (exists p
+                                           (and (in p (zsub q r (consp q)))
+                                                (equal x (car p))))))))
+             (forall x (implies (in x a)
+                                (or (exists p (and (in p r) (consp p)
+                                                   (equal x (car p))))
+                                    (and (in x b)
+                                         (exists p (and (in p r) (consp p)
+                                                        (equal x
+                                                               (car p)))))))))
+      :hints ((quant-rewrite)))
+
+; Two different inner calls that become the same one, and merge.
+(thmz (equal (forall x (implies (in x a)
+                                (and (exists p (and (in p (zsub q r (consp q)))
+                                                    (equal x (car p))))
+                                     (exists p (and (in p r) (consp p)
+                                                    (equal x (car p)))))))
+             (forall x (implies (in x a)
+                                (exists p (and (in p r) (consp p)
+                                               (equal x (car p)))))))
+      :hints ((quant-rewrite)))
+
+; An inner call whose argument is a term in the outer bound variable.
+(thmz (equal (forall x (implies (in x a)
+                                (exists p (and (in p (zsub q (car x) (consp q)))
+                                               (equal (cdr x) (car p))))))
+             (forall x (implies (in x a)
+                                (exists p (and (in p (car x)) (consp p)
+                                               (equal (cdr x) (car p)))))))
+      :hints ((quant-rewrite)))
+
+; An inner call that disappears: the one-point rule at the inner level.
+(thmz (equal (forall x (implies (in x a)
+                                (exists y (and (equal y (car x)) (in y b)))))
+             (forall x (implies (in x a) (in (car x) b))))
+      :hints ((quant-rewrite-laws)))
+
+; The same for an inner forall, under an exists.
+(thmz (equal (exists x (and (in x a)
+                            (forall y (implies (equal y (car x)) (in y b)))))
+             (exists x (and (in x a) (in (car x) b))))
+      :hints ((quant-rewrite-laws)))
+
+; Laws at the inner level: (subset a (dom r)) as a forall, with the exists of
+; dom (from dom$replacement, with the outer x) turned into
+; (exists y (in (cons x y) r)) by pair splitting and the one-point rule.
+(thmz (equal (forall x (implies (in x a) (in x (dom r))))
+             (forall x (implies (in x a) (exists y (in (cons x y) r)))))
+      :hints ((quant-rewrite-laws)))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;; Set-builders
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+; A zsub of a zsub becomes one zsub, by extensionality.
+(thmz (equal (zsub x (zsub q r (consp q)) (in (car x) a))
+             (zsub x r (and (consp x) (in (car x) a))))
+      :hints ((quant-rewrite)))
+
+; The term of a zimg.
+(thmz (equal (zimg x a (car (cons x x)))
+             (zimg x a x))
+      :hints ((quant-rewrite)))
+
+; A zimg in a zimg, whose set is rewritten.
+(thmz (equal (zimg x a (zimg y (zsub q b (equal q q)) (cons x y)))
+             (zimg x a (zimg y b (cons x y))))
+      :hints ((quant-rewrite)))
+
+; A quantifier in the condition of a zsub.
+(thmz (equal (zsub x a (exists p (and (in p (zsub q r (consp q)))
+                                      (equal x (car p)))))
+             (zsub x a (exists p (and (in p r) (consp p) (equal x (car p))))))
+      :hints ((quant-rewrite)))
+
+; A zsub in a quantifier, not under in: (subset y s) is a quantifier too, and
+; the zsub in its argument is replaced.  The two subset calls of the
+; justification goal then become the same.
+(thmz (equal (forall y (implies (subset y (zsub q r (in (car (cons q q)) b)))
+                                (in y c)))
+             (forall y (implies (subset y (zsub q r (in q b)))
+                                (in y c))))
+      :hints ((quant-rewrite)))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;; With other hints
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+; In-cartesian (base.lisp) with its witness hint does not prove (here, with
+; this ACL2): the remaining goal has the exists of the inner image of
+; cartesian at the witness.  With quant-rewrite-laws after the witness hint,
+; it does.
+(defthmz in-cartesian-with-quant-rewrite
+  (equal (in x (cartesian a b))
+         (and (consp x)
+              (in (car x) a)
+              (in (cdr x) b)))
+  :hints ((witness (zimg y b (cons (car x) y)))
+          (quant-rewrite-laws))
+  :rule-classes nil)
+
+; Without the witness it fails: the exists of in-union, (exists y (and (in x
+; y) (in y (zimg ...)))), would need its conjunct, the exists of the image,
+; merged into it, which is not one of the laws.
+(acl2::must-fail
+ (defthmz in-cartesian-without-witness
+   (equal (in x (cartesian a b))
+          (and (consp x)
+               (in (car x) a)
+               (in (cdr x) b)))
+   :hints ((quant-rewrite-laws))
+   :rule-classes nil))

@@ -1,0 +1,1161 @@
+; License: A 3-clause BSD license.  See the LICENSE file distributed with ACL2.
+
+; Rewriting inside quantifiers and set-builders.
+;
+; A quantifier or set-builder is an opaque call (zq$k a1 ... an), (zs$k ...)
+; or (zi$k ...), so ACL2 cannot rewrite what it binds over.  The computed
+; hints (quant-rewrite) and (quant-rewrite-laws) do it, by congruence:
+;
+;   for all x, B(x) <-> B'(x)   implies   (Q x B(x)) <-> (Q x B'(x)),
+;   and {x in s : u(x)} = {x in s' : u'(x)}  when  x in s & u(x) <-> x in s'
+;   & u'(x), and likewise for images {t(x) : x in a}.
+;
+; Planning (untrusted).  At a stable goal, for each call C of a quantifier or
+; set-builder in the clause (outside lambda bodies):
+;
+;   - Quantifier: its body (the formals replaced by the arguments of C, the
+;     bound variables renamed to fresh ones) is rewritten with rewrite$
+;     (tools/rewrite-dollar) in the current theory, under the hypotheses of
+;     the clause that do not contain C, preserving iff.  The calls of
+;     quantifiers and set-builders in the result, whose arguments may mention
+;     the bound variables, are planned in the same way (recursively) and
+;     replaced, and the body is rewritten again.  With quant-rewrite-laws, the
+;     one-point rule and pair splitting (see "Quantifier laws") are then
+;     applied, and so on a few times.  The result is looked up (in a normal
+;     form, see zqr-normalize) in zq-table by the matching of
+;     quantifiers.lisp, giving C'; or it is C' itself when the bound variables
+;     are gone; or C' is another call in the clause whose body becomes the
+;     same.
+;   - Zsub {x in s : u}: the membership condition (and (in y s) u(y)), over
+;     a fresh y, is simplified as a body is, and split again into a
+;     conjunct (in y s') and the rest u'; C' is the zsub for s' and u'.
+;   - Zimg {t(x) : x in a}: its exists, (exists x (and (in x a) (equal y
+;     t(x)))) over a fresh y, is planned as a quantifier (without the laws);
+;     if it becomes the exists of another image, C' is that image.  A
+;     replacement set-builder must have its prop among the hypotheses, since
+;     its $comprehension or $replacement rule is needed.
+;
+;   When there is no function for the result, it is reported (with a
+;   defquants event that defines it) and C stays: a hint cannot define
+;   functions.  With-quant-functions is a pre-pass that defines them, and
+;   adds missing props to the theorem.
+;
+; Justification (proved).  The verified clause processor
+; equality-substitute-clause (clause-processors/equality) replaces each C by
+; C' in the clause, and adds the goal (implies (not (equal C C')) clause).
+; That goal gets a :use hint:
+;
+;   - for quantifiers, the definitions of C and C' (C = B(w), C' = B'(w') at
+;     their Skolem witnesses) and the -suff (exists) or -necc (forall)
+;     theorem of each instantiated at the other's witness (through the
+;     substitutions sigma and tau of the laws);
+;   - for set-builders, extensionality for C and C', and the definitions of
+;     (subset C C') and (subset C' C) at their witnesses.
+;
+; Then the verified clause processor generalize-termlist-cp
+; (clause-processors/generalize) replaces the calls and the witnesses by fresh
+; variables, and coi's -by-multiplicity rules are disabled, so what is left is
+; about the bodies at the witnesses.  The hint stays active in that goal: the
+; inner calls of nested quantifiers and set-builders appear there, at the
+; witnesses, and are replaced and justified in the same way (up to
+; *zqr-depth* levels).  What remains is proved by ACL2.
+;
+; So nothing is trusted beyond ACL2 and two verified clause processors (no
+; trust tag): the planner only proposes.
+
+(in-package "ZF")
+
+(include-book "base")
+(include-book "clause-processors/equality" :dir :system)
+(include-book "clause-processors/generalize" :dir :system)
+(include-book "tools/rewrite-dollar" :dir :system)
+(include-book "tools/prove-dollar" :dir :system)
+
+;;; Display.  Clause-processors/generalize includes std/util/define, which
+;;; sets untranslate-preprocess (see the warning in quantifiers.lisp), so
+;;; calls of zq$n would print as calls.  The function installed here tries
+;;; the display of quantifiers.lisp first and then the one that was installed
+;;; before (define's).  Including std/util/define again later is redundant
+;;; and does not change it; another book that sets untranslate-preprocess
+;;; still overrides it.
+
+(make-event
+ (let ((prev (cdr (assoc-eq 'acl2::untranslate-preprocess
+                            (table-alist 'acl2::user-defined-functions-table
+                                         (w state))))))
+   `(progn
+      (defun zqr-untranslate-preprocess (term wrld)
+        (declare (xargs :mode :program))
+        (or (zq-untranslate-preprocess term wrld)
+            ,(and prev
+                  (not (eq prev 'zq-untranslate-preprocess))
+                  `(,prev term wrld))))
+      (table acl2::user-defined-functions-table
+             'acl2::untranslate-preprocess
+             'zqr-untranslate-preprocess))))
+
+;;; Information about a quantified function, from zq-table.
+
+(defun zqr-entry (fn alist)
+  (declare (xargs :mode :program))
+  (cond ((endp alist) nil)
+        ((and (consp (car alist))
+              (consp (cdar alist))
+              (eq (car (cdar alist)) fn))
+         (cdar alist))
+        (t (zqr-entry fn (cdr alist)))))
+
+(defun zqr-info (fn wrld)
+
+; (formals kind bound tbody thm witness) for a function in zq-table, or nil.
+
+  (declare (xargs :mode :program))
+  (let* ((alist (table-alist 'zq-table wrld))
+         (info (zq-quant-info-1 fn alist))
+         (val (zqr-entry fn alist)))
+    (and info
+         (mv-let (erp tbody)
+           (acl2::translate-cmp (nth 4 val) t nil t 'zqr-info wrld
+                                (acl2::default-state-vars nil))
+           (and (not erp)
+                (list (nth 0 info) (nth 1 info) (nth 2 info) tbody
+                      (nth 3 info) (zq-witness-name fn (nth 6 val))))))))
+
+(defun zqr-mv-nths (i n term)
+  (declare (xargs :mode :program))
+  (if (>= i n)
+      nil
+    (cons `(mv-nth ',i ,term) (zqr-mv-nths (1+ i) n term))))
+
+(defun zqr-witnesses (info call)
+
+; The terms for the bound variables given by the Skolem witness of call:
+; (witness . args) for one bound variable, else its mv-nth components.
+
+  (declare (xargs :mode :program))
+  (let ((w (cons (nth 5 info) (cdr call)))
+        (bound (nth 2 info)))
+    (if (null (cdr bound))
+        (list w)
+      (zqr-mv-nths 0 (len bound) w))))
+
+;;; Finding the call for a body.  The rewriter does not give bodies in the
+;;; form that translate gives them (for example, implies and and become
+;;; nested ifs), so bodies are compared in a normal form: (implies a b),
+;;; (not a) and (or a b) become ifs, (if a 't 'nil) becomes a, and
+;;; conjunctions are associated to the right.  This is a heuristic for finding
+;;; a candidate only, as the equality is proved later.
+
+(defun zqr-conjuncts (term)
+  (declare (xargs :mode :program))
+  (case-match term
+    (('if a b ''nil) (append (zqr-conjuncts a) (zqr-conjuncts b)))
+    (& (list term))))
+
+(defun zqr-conjoin (terms)
+  (declare (xargs :mode :program))
+  (cond ((endp terms) acl2::*t*)
+        ((endp (cdr terms)) (car terms))
+        (t `(if ,(car terms) ,(zqr-conjoin (cdr terms)) 'nil))))
+
+(mutual-recursion
+ (defun zqr-normalize (term)
+   (declare (xargs :mode :program))
+   (cond
+    ((or (acl2::variablep term) (acl2::fquotep term)) term)
+    ((consp (car term))
+     (cons (car term) (zqr-normalize-lst (cdr term))))
+    ((eq (car term) 'implies)
+     (zqr-normalize `(if ,(cadr term) ,(caddr term) 't)))
+    ((eq (car term) 'not)
+     (zqr-normalize `(if ,(cadr term) 'nil 't)))
+    ((eq (car term) 'if)
+     (let* ((a (zqr-normalize (cadr term)))
+            (b (zqr-normalize (caddr term)))
+            (c (zqr-normalize (cadddr term)))
+            (b (if (equal b a) acl2::*t* b)))
+       (cond ((and (equal b acl2::*t*) (equal c acl2::*nil*)) a)
+             ((equal c acl2::*nil*)
+              (zqr-conjoin (append (zqr-conjuncts a) (zqr-conjuncts b))))
+             (t (list 'if a b c)))))
+    (t (cons (car term) (zqr-normalize-lst (cdr term))))))
+ (defun zqr-normalize-lst (terms)
+   (declare (xargs :mode :program))
+   (if (endp terms)
+       nil
+     (cons (zqr-normalize (car terms)) (zqr-normalize-lst (cdr terms))))))
+
+(defun zqr-norm-cands (cands)
+
+; Cands as for zq-match-cands, (key name . rank), with normalized bodies.
+
+  (declare (xargs :mode :program))
+  (if (endp cands)
+      nil
+    (let ((key (car (car cands))))
+      (cons (cons (if (and (true-listp key) (eql (len key) 4))
+                      (list (nth 0 key) (nth 1 key) (nth 2 key)
+                            (zqr-normalize (nth 3 key)))
+                    key)
+                  (cdr (car cands)))
+            (zqr-norm-cands (cdr cands))))))
+
+(defun zqr-find (kind bound tbody wrld)
+
+; Nil, or a call of a function in zq-table whose formula, normalized, the
+; normalized formula (kind bound tbody) is an instance of, with bound matched
+; in order.
+
+  (declare (xargs :mode :program))
+  (let* ((tbody (zqr-normalize tbody))
+         (balist (zq-canonical-vars 'zq-b 0 bound))
+         (best (zq-match-cands
+                (zqr-norm-cands
+                 (zq-table-cands (table-alist 'zq-table wrld) nil wrld))
+                (list kind (len bound))
+                (list (acl2::sublis-var balist tbody))
+                (strip-cdrs balist) nil)))
+    (and best (cons (nth 0 best) (nth 1 best)))))
+
+;;; Quantifier laws.  A step changes the bound variables X to Y and the body
+;;; B to N, with substitutions sigma (X to terms over Y) and tau (Y to terms
+;;; over X) such that, for exists, B(sigma) <-> N and B -> N(tau), so that
+;;; (exists X B) <-> (exists Y N); dually for forall.
+
+(defun zqr-guard-conjuncts (kind tbody)
+
+; The conjuncts that restrict the bound variables: of the body for exists, of
+; the hypothesis for forall.
+
+  (declare (xargs :mode :program))
+  (if (eq kind 'exists)
+      (zqr-conjuncts tbody)
+    (case-match tbody
+      (('if h & ''t) (zqr-conjuncts h))
+      (('implies h &) (zqr-conjuncts h))
+      (& nil))))
+
+(defun zqr-point-1 (x bound conjuncts)
+
+; A term t with (equal x t) or (equal t x) among conjuncts, with no bound
+; variable in t.
+
+  (declare (xargs :mode :program))
+  (if (endp conjuncts)
+      nil
+    (let ((c (car conjuncts)))
+      (case-match c
+        (('equal a b)
+         (cond ((and (eq a x)
+                     (not (intersectp-eq bound (acl2::all-vars b))))
+                b)
+               ((and (eq b x)
+                     (not (intersectp-eq bound (acl2::all-vars a))))
+                a)
+               (t (zqr-point-1 x bound (cdr conjuncts)))))
+        (& (zqr-point-1 x bound (cdr conjuncts)))))))
+
+(defun zqr-one-point (xs bound conjuncts)
+
+; (x . t) for the first x in xs that has a point t, or nil.
+
+  (declare (xargs :mode :program))
+  (if (endp xs)
+      nil
+    (let ((tt (zqr-point-1 (car xs) bound conjuncts)))
+      (if tt
+          (cons (car xs) tt)
+        (zqr-one-point (cdr xs) bound conjuncts)))))
+
+(defun zqr-pair-var (xs conjuncts)
+
+; The first x in xs with the conjunct (consp x).
+
+  (declare (xargs :mode :program))
+  (cond ((endp xs) nil)
+        ((member-equal `(consp ,(car xs)) conjuncts)
+         (car xs))
+        (t (zqr-pair-var (cdr xs) conjuncts))))
+
+(defun zqr-subst-compose (sigma1 sigma2)
+
+; The substitution sigma1 followed by sigma2.
+
+  (declare (xargs :mode :program))
+  (if (endp sigma1)
+      nil
+    (acons (caar sigma1)
+           (acl2::sublis-var sigma2 (cdar sigma1))
+           (zqr-subst-compose (cdr sigma1) sigma2))))
+
+(defun zqr-identity (vars)
+  (declare (xargs :mode :program))
+  (pairlis$ vars vars))
+
+(defun zqr-law-step (kind bound tbody avoid)
+
+; One law applied to (kind bound tbody), or nil: (law bound2 body2 sigma tau),
+; where sigma maps bound to terms over bound2 and tau maps bound2 to terms
+; over bound.
+
+  (declare (xargs :mode :program))
+  (let* ((conjuncts (zqr-guard-conjuncts kind tbody))
+         (pt (zqr-one-point bound bound conjuncts)))
+    (if pt
+        (let* ((x (car pt))
+               (bound2 (remove1-eq x bound)))
+          (list :one-point bound2
+                (acl2::sublis-var (list pt) tbody)
+                (cons pt (zqr-identity bound2))
+                (zqr-identity bound2)))
+      (let ((p (zqr-pair-var bound conjuncts)))
+        (and p
+             (let* ((a (zq-fresh-var (packn-pos (list p '-a) p) avoid 0))
+                    (b (zq-fresh-var (packn-pos (list p '-b) p)
+                                     (cons a avoid) 0))
+                    (bound2 (append (remove1-eq p bound) (list a b))))
+               (list :pair-split bound2
+                     (acl2::sublis-var (list (cons p `(cons ,a ,b))) tbody)
+                     (acons p `(cons ,a ,b)
+                            (zqr-identity (remove1-eq p bound)))
+                     (list* (cons a `(car ,p)) (cons b `(cdr ,p))
+                            (zqr-identity (remove1-eq p bound))))))))))
+
+;;; Set-builders, from zfc-table.
+
+(defun zqr-set-entry (fn alist)
+
+; The zfc-table value (zsub fn args x s u guard) or (zimg fn args x a term
+; guard) for fn, or nil.
+
+  (declare (xargs :mode :program))
+  (cond ((endp alist) nil)
+        ((and (consp (car alist))
+              (true-listp (cdar alist))
+              (member-eq (car (cdar alist)) '(zsub zimg))
+              (eq (nth 1 (cdar alist)) fn))
+         (cdar alist))
+        (t (zqr-set-entry fn (cdr alist)))))
+
+(defun zqr-set-info (fn wrld)
+
+; (tag formals x ts tu prop) for a set-builder fn, with ts and tu translated:
+; tag is :zsub (ts the set, tu the condition) or :zimg (ts the set, tu the
+; term).  Nil if fn is not a set-builder.
+
+  (declare (xargs :mode :program))
+  (let ((val (zqr-set-entry fn (table-alist 'zfc-table wrld))))
+    (and val
+         (mv-let (erp1 ts)
+           (acl2::translate-cmp (nth 4 val) t nil t 'zqr-set-info wrld
+                                (acl2::default-state-vars nil))
+           (mv-let (erp2 tu)
+             (acl2::translate-cmp (nth 5 val) t nil t 'zqr-set-info wrld
+                                  (acl2::default-state-vars nil))
+             (and (not erp1) (not erp2)
+                  (list (if (eq (car val) 'zsub) :zsub :zimg)
+                        (nth 2 val) (nth 3 val) ts tu
+                        (suffix-symbol "$PROP" fn))))))))
+
+(defun zqr-zimg-of-exists (fn alist)
+
+; The zimg whose exists function is fn, or nil.
+
+  (declare (xargs :mode :program))
+  (cond ((endp alist) nil)
+        ((and (consp (car alist))
+              (true-listp (cdar alist))
+              (eq (car (cdar alist)) 'zimg)
+              (symbolp (nth 1 (cdar alist)))
+              (eq (zimg-exists-name (nth 1 (cdar alist))) fn))
+         (nth 1 (cdar alist)))
+        (t (zqr-zimg-of-exists fn (cdr alist)))))
+
+;;; Calls of quantified functions and set-builders (binders), outside lambda
+;;; bodies, inner calls first.
+
+(defun zqr-binder-names-q (alist)
+  (declare (xargs :mode :program))
+  (cond ((endp alist) nil)
+        ((and (consp (car alist)) (consp (cdar alist))
+              (symbolp (car (cdar alist))))
+         (cons (car (cdar alist)) (zqr-binder-names-q (cdr alist))))
+        (t (zqr-binder-names-q (cdr alist)))))
+
+(defun zqr-binder-names-s (alist)
+  (declare (xargs :mode :program))
+  (cond ((endp alist) nil)
+        ((and (consp (car alist))
+              (true-listp (cdar alist))
+              (member-eq (car (cdar alist)) '(zsub zimg)))
+         (cons (nth 1 (cdar alist)) (zqr-binder-names-s (cdr alist))))
+        (t (zqr-binder-names-s (cdr alist)))))
+
+(defun zqr-binder-names (wrld)
+  (declare (xargs :mode :program))
+  (append (zqr-binder-names-q (table-alist 'zq-table wrld))
+          (zqr-binder-names-s (table-alist 'zfc-table wrld))))
+
+(mutual-recursion
+ (defun zqr-calls-term (x names acc)
+   (declare (xargs :mode :program))
+   (cond ((or (atom x) (eq (car x) 'quote)) acc)
+         (t (let ((acc (zqr-calls-lst (cdr x) names acc)))
+              (if (and (symbolp (car x))
+                       (member-eq (car x) names)
+                       (not (member-equal x acc)))
+                  (append acc (list x))
+                acc)))))
+ (defun zqr-calls-lst (x names acc)
+   (declare (xargs :mode :program))
+   (if (endp x)
+       acc
+     (zqr-calls-lst (cdr x) names (zqr-calls-term (car x) names acc)))))
+
+(defun zqr-hyps (call clause)
+
+; The hypotheses of clause for rewriting inside call: the negations of the
+; literals that do not contain call.
+
+  (declare (xargs :mode :program))
+  (cond ((endp clause) nil)
+        ((acl2::occur call (car clause)) (zqr-hyps call (cdr clause)))
+        (t (cons (acl2::dumb-negate-lit (car clause))
+                 (zqr-hyps call (cdr clause))))))
+
+(mutual-recursion
+ (defun zqr-replace (x alist)
+
+; Replace the subterms of x that are keys of alist (outside lambda bodies).
+
+   (declare (xargs :mode :program))
+   (let ((pair (assoc-equal x alist)))
+     (cond (pair (cdr pair))
+           ((or (atom x) (eq (car x) 'quote)) x)
+           (t (cons (car x) (zqr-replace-lst (cdr x) alist))))))
+ (defun zqr-replace-lst (x alist)
+   (declare (xargs :mode :program))
+   (if (endp x)
+       nil
+     (cons (zqr-replace (car x) alist) (zqr-replace-lst (cdr x) alist)))))
+
+;;; Finding a set-builder for a normalized set and condition (or term).
+
+(defun zqr-norm-set-cands (cands)
+
+; Cands as for zq-match-cands, (key name . rank) with key (tag nargs ts tu),
+; with tu normalized.
+
+  (declare (xargs :mode :program))
+  (if (endp cands)
+      nil
+    (let ((key (car (car cands))))
+      (cons (cons (if (and (true-listp key) (eql (len key) 4))
+                      (list (nth 0 key) (nth 1 key) (nth 2 key)
+                            (zqr-normalize (nth 3 key)))
+                    key)
+                  (cdr (car cands)))
+            (zqr-norm-set-cands (cdr cands))))))
+
+(defun zqr-find-set (tag xv ts tu wrld)
+
+; Nil, or a call of a set-builder of kind tag (:zsub or :zimg) for the set
+; ts and the normalized condition or term tu, over the variable xv.
+
+  (declare (xargs :mode :program))
+  (let* ((balist (list (cons xv 'zq-b0)))
+         (best (zq-match-cands
+                (zqr-norm-set-cands
+                 (zs-table-cands (table-alist 'zfc-table wrld) wrld))
+                (list tag)
+                (list (acl2::sublis-var balist ts)
+                      (acl2::sublis-var balist (zqr-normalize tu)))
+                '(zq-b0) nil)))
+    (and best (cons (nth 0 best) (nth 1 best)))))
+
+;;; Reports: formulas that have no function, and props that a replacement
+;;; set-builder needs but the goal does not assume.  They are printed and
+;;; recorded in state globals, for with-quant-functions.
+
+(defun zqr-global (name state)
+  (declare (xargs :mode :program :stobjs state))
+  (and (f-boundp-global name state)
+       (f-get-global name state)))
+
+(defun zqr-note-missing (formula state)
+  (declare (xargs :mode :program :stobjs state))
+  (let ((old (zqr-global 'zqr-missing state)))
+    (if (member-equal formula old)
+        state
+      (prog2$
+       (cw "~|Quant-rewrite: no function matches~%  ~x0~%Define one first, ~
+            for example with~%  ~x1~%or use with-quant-functions.~%"
+           formula (list 'defquants formula))
+       (f-put-global 'zqr-missing (append old (list formula)) state)))))
+
+(defun zqr-note-prop (prop state)
+  (declare (xargs :mode :program :stobjs state))
+  (let ((old (zqr-global 'zqr-missing-props state)))
+    (if (member-eq prop old)
+        state
+      (prog2$
+       (cw "~|Quant-rewrite: a set-builder needs the hypothesis ~x0, which ~
+            the goal does not have.  Add ~x0 to the :props of the theorem, ~
+            or use with-quant-functions.~%"
+           (list prop))
+       (f-put-global 'zqr-missing-props (append old (list prop)) state)))))
+
+(defun zqr-untranslate (term wrld)
+  (declare (xargs :mode :program))
+  (acl2::untranslate (let ((d (zq-untranslate-preprocess term wrld)))
+                       (or d term))
+                     nil wrld))
+
+(defun zqr-quant-formula (kind bound body wrld)
+  (declare (xargs :mode :program))
+  (list kind
+        (if (cdr bound) bound (car bound))
+        (zqr-untranslate body wrld)))
+
+;;; The planner.  For a call of a binder, plan-call rewrites what the binder
+;;; binds over and returns the call to replace it with.  Inner binder calls
+;;; in a body (whose arguments may mention the bound variables) are planned
+;;; first, recursively, and replaced in the body before it is rewritten again.
+;;; The results are only proposals: each replacement is proved later.
+;;;
+;;; Results:
+;;;   nil                                    no change
+;;;   (:none ...)                            no function matches
+;;;   (new :quant sigma tau used)            for a quantifier
+;;;   (new :set)                             for a set-builder
+
+(defun zqr-rewrite-body (tbody hyps ctx state)
+  (declare (xargs :mode :program :stobjs state))
+  (mv-let (erp val state)
+    (acl2::rewrite$ tbody
+                    :hyps hyps
+                    :equiv 'iff
+                    :prove-forced-assumptions nil
+                    :ctx ctx)
+    (value (zqr-normalize (if erp tbody (car val))))))
+
+(defun zqr-hyp-p (prop hyps)
+  (declare (xargs :mode :program))
+  (or (member-equal (list prop) hyps)
+      (member-equal `(force (,prop)) hyps)))
+
+(defun zqr-split-equal (y term)
+
+; Term with y: (equal y u) or (equal u y), y not in u: u, else nil.
+
+  (declare (xargs :mode :program))
+  (case-match term
+    (('equal a b)
+     (cond ((and (eq a y) (not (acl2::occur y b))) b)
+           ((and (eq b y) (not (acl2::occur y a))) a)
+           (t nil)))
+    (& nil)))
+
+(defun zqr-member-conjunct (y conjuncts)
+
+; The set s of the first conjunct (in y s), y not in s.
+
+  (declare (xargs :mode :program))
+  (if (endp conjuncts)
+      nil
+    (let ((c (car conjuncts)))
+      (if (and (consp c)
+               (eq (car c) 'in)
+               (eq (cadr c) y)
+               (not (acl2::occur y (caddr c))))
+          c
+        (zqr-member-conjunct y (cdr conjuncts))))))
+
+(mutual-recursion
+
+ (defun zqr-plan-call (call hyps laws record avoid depth names ctx wrld state)
+   (declare (xargs :mode :program :stobjs state))
+   (cond
+    ((zp depth) (value nil))
+    ((zqr-info (car call) wrld)
+     (zqr-plan-quant call (zqr-info (car call) wrld) hyps laws record avoid
+                     depth names ctx wrld state))
+    ((zqr-set-info (car call) wrld)
+     (let ((sinfo (zqr-set-info (car call) wrld)))
+       (if (eq (car sinfo) :zsub)
+           (zqr-plan-zsub call sinfo hyps laws record avoid depth names ctx
+                          wrld state)
+         (zqr-plan-zimg call sinfo hyps laws record avoid depth names ctx
+                        wrld state))))
+    (t (value nil))))
+
+ (defun zqr-plan-inner (body hyps laws record avoid depth names ctx wrld
+                             state)
+
+; Body with its binder calls replaced by their plans.
+
+   (declare (xargs :mode :program :stobjs state))
+   (let ((calls (zqr-calls-term body names nil)))
+     (if (or (null calls) (zp depth))
+         (value body)
+       (er-let* ((alist (zqr-plan-calls-alist calls hyps laws record
+                                              (union-eq
+                                               (acl2::all-vars body) avoid)
+                                              depth names ctx wrld state)))
+         (value (if alist (zqr-replace body alist) body))))))
+
+ (defun zqr-plan-calls-alist (calls hyps laws record avoid depth names ctx
+                                    wrld state)
+   (declare (xargs :mode :program :stobjs state))
+   (if (endp calls)
+       (value nil)
+     (er-let* ((r (zqr-plan-call (car calls) hyps laws record avoid depth
+                                 names ctx wrld state))
+               (rest (zqr-plan-calls-alist (cdr calls) hyps laws record avoid
+                                           depth names ctx wrld state)))
+       (value (if (and r (not (eq (car r) :none)))
+                  (acons (car calls) (car r) rest)
+                rest)))))
+
+ (defun zqr-simplify-body (tbody hyps laws record avoid depth names ctx wrld
+                                 state)
+
+; Rewrite, replace inner binder calls by their plans, and rewrite again if
+; that changed something.
+
+   (declare (xargs :mode :program :stobjs state))
+   (er-let* ((new1 (zqr-rewrite-body tbody hyps ctx state))
+             (new2 (zqr-plan-inner new1 hyps laws record avoid (1- depth)
+                                   names ctx wrld state)))
+     (if (equal new2 new1)
+         (value new1)
+       (zqr-rewrite-body new2 hyps ctx state))))
+
+ (defun zqr-simplify (n kind bound tbody sigma tau laws hyps record avoid depth
+                        names ctx wrld state)
+
+; Returns (mv erp (bound tbody sigma tau laws-used) state).
+
+   (declare (xargs :mode :program :stobjs state))
+   (er-let* ((new (zqr-simplify-body tbody hyps laws record avoid depth names
+                                     ctx wrld state)))
+     (let ((step (and laws
+                      (not (zp n))
+                      bound
+                      (zqr-law-step kind bound new (union-eq bound avoid)))))
+       (if (null step)
+           (value (list bound new sigma tau nil))
+         (er-let* ((r (zqr-simplify
+                       (1- n) kind (nth 1 step) (nth 2 step)
+                       (zqr-subst-compose sigma (nth 3 step))
+                       (zqr-subst-compose (nth 4 step) tau)
+                       laws hyps record (union-eq (nth 1 step) avoid) depth
+                       names ctx wrld state)))
+           (value (list (nth 0 r) (nth 1 r) (nth 2 r) (nth 3 r)
+                        (cons (car step) (nth 4 r)))))))))
+
+ (defun zqr-plan-quant (call info hyps laws record avoid depth names ctx wrld
+                             state)
+   (declare (xargs :mode :program :stobjs state))
+   (let* ((formals (nth 0 info))
+          (kind (nth 1 info))
+          (bound (nth 2 info))
+          (tbody (nth 3 info))
+          (avoid (union-eq (acl2::all-vars call) avoid))
+          (ren (zq-fresh-vars bound avoid))
+          (fresh (strip-cdrs ren))
+          (body (acl2::sublis-var (append ren (pairlis$ formals (cdr call)))
+                                  tbody)))
+     (er-let* ((s (zqr-simplify 4 kind fresh body
+                                (zqr-identity fresh) (zqr-identity fresh)
+                                laws hyps record (union-eq fresh avoid) depth
+                                names ctx wrld state)))
+       (let* ((bound2 (nth 0 s))
+              (new (nth 1 s))
+              (sigma (nth 2 s))
+              (tau (nth 3 s))
+              (used (nth 4 s)))
+         (cond
+          ((not (intersectp-eq bound2 (acl2::all-vars new)))
+           (value (list new :quant (cons bound2 sigma) nil
+                        (cons :const used))))
+          (t
+           (let ((found (zqr-find kind bound2 new wrld)))
+             (cond ((equal found call) (value nil))
+                   (found (value (list found :quant (cons bound2 sigma) tau
+                                       used)))
+                   (t (let ((state (if record
+                                       (zqr-note-missing
+                                        (zqr-quant-formula kind bound2 new
+                                                           wrld)
+                                        state)
+                                     state)))
+                        (value (list :none (list kind bound2 new) fresh sigma
+                                     tau))))))))))))
+
+ (defun zqr-plan-zsub (call sinfo hyps laws record avoid depth names ctx wrld
+                            state)
+
+; The membership condition (and (in y s) u) is simplified over a fresh y and
+; split again into a set and a condition.
+
+   (declare (xargs :mode :program :stobjs state))
+   (let* ((formals (nth 1 sinfo))
+          (x (nth 2 sinfo))
+          (avoid (union-eq (acl2::all-vars call) avoid))
+          (y (zq-fresh-var x avoid 0))
+          (alist (acons x y (pairlis$ formals (cdr call))))
+          (body `(if (in ,y ,(acl2::sublis-var alist (nth 3 sinfo)))
+                     ,(acl2::sublis-var alist (nth 4 sinfo))
+                   'nil)))
+     (er-let* ((new (zqr-simplify-body body hyps laws record (cons y avoid)
+                                       depth names ctx wrld state)))
+       (let* ((conjuncts (zqr-conjuncts new))
+              (mem (zqr-member-conjunct y conjuncts)))
+         (if (null mem)
+             (value nil)
+           (let* ((ts (caddr mem))
+                  (tu (zqr-normalize
+                       (zqr-conjoin (remove1-equal mem conjuncts))))
+                  (found (zqr-find-set :zsub y ts tu wrld)))
+             (cond
+              ((equal found call) (value nil))
+              ((null found)
+               (let ((state (if record
+                                (zqr-note-missing
+                                 (list 'zsub y (zqr-untranslate ts wrld)
+                                       (zqr-untranslate tu wrld))
+                                 state)
+                              state)))
+                 (value (list :none))))
+              ((not (zqr-hyp-p (suffix-symbol "$PROP" (car found)) hyps))
+               (let ((state (zqr-note-prop (suffix-symbol "$PROP"
+                                                          (car found))
+                                           state)))
+                 (value nil)))
+              (t (value (list found :set))))))))))
+
+ (defun zqr-plan-zimg (call sinfo hyps laws record avoid depth names ctx wrld
+                            state)
+
+; The exists of the image, (exists x (and (in x a) (equal y term))) over a
+; fresh y, is planned without the laws (which would change its shape), and
+; its replacement, if it is the exists of another image, gives the new
+; image.
+
+   (declare (xargs :mode :program :stobjs state))
+   (declare (ignore laws))
+   (let* ((x (nth 2 sinfo))
+          (avoid (union-eq (acl2::all-vars call) avoid))
+          (y (zq-fresh-var (zimg-y x (nth 1 sinfo)) avoid 0))
+          (efn (zimg-exists-name (car call)))
+          (qcall (list* efn y (cdr call)))
+          (qinfo (zqr-info efn wrld)))
+     (if (null qinfo)
+         (value nil)
+       (er-let* ((r (zqr-plan-quant qcall qinfo hyps nil nil (cons y avoid)
+                                    depth names ctx wrld state)))
+         (cond
+          ((null r) (value nil))
+          ((eq (car r) :none)
+           ; (:none (exists (x2) body) ...): report it as an image if it is
+           ; one.
+           (let* ((f (cadr r))
+                  (xv (car (nth 1 f)))
+                  (conjuncts (zqr-conjuncts (nth 2 f)))
+                  (mem (and (null (cdr (nth 1 f)))
+                            (eql (len conjuncts) 2)
+                            (zqr-member-conjunct xv conjuncts)))
+                  (tt (and mem
+                           (zqr-split-equal y (car (remove1-equal
+                                                    mem conjuncts)))))
+                  (state (if (and tt record
+                                  (not (acl2::occur y (caddr mem))))
+                             (zqr-note-missing
+                              (list 'zimg xv
+                                    (zqr-untranslate (caddr mem) wrld)
+                                    (zqr-untranslate tt wrld))
+                              state)
+                           state)))
+             (value (list :none))))
+          (t
+           (let* ((new (car r))
+                  (img (and (consp new)
+                            (symbolp (car new))
+                            (eq (cadr new) y)
+                            (not (acl2::occur y (cddr new)))
+                            (zqr-zimg-of-exists (car new)
+                                                (table-alist 'zfc-table
+                                                             wrld))))
+                  (found (and img (cons img (cddr new)))))
+             (cond
+              ((or (null found) (equal found call)) (value nil))
+              ((not (zqr-hyp-p (suffix-symbol "$PROP" img) hyps))
+               (let ((state (zqr-note-prop (suffix-symbol "$PROP" img)
+                                           state)))
+                 (value nil)))
+              (t (value (list found :set))))))))))))
+
+;;; Two calls in the clause whose rewritten quantifier formulas are the same,
+;;; with no function for that formula: the first becomes the second.
+
+(defun zqr-same-formula (f1 f2)
+  (declare (xargs :mode :program))
+  (and (eq (nth 0 f1) (nth 0 f2))
+       (eql (len (nth 1 f1)) (len (nth 1 f2)))
+       (equal (nth 2 f1)
+              (zqr-normalize
+               (acl2::sublis-var (pairlis$ (nth 1 f2) (nth 1 f1))
+                                 (nth 2 f2))))))
+
+(defun zqr-cross-pair (n1 n2)
+
+; The pair (call1 call2 :quant sigma tau used) for replacing call1 by call2,
+; where n1 and n2 are (call formula fresh sigma tau).
+
+  (declare (xargs :mode :program))
+  (let* ((y1 (nth 1 (nth 1 n1)))
+         (y2 (nth 1 (nth 1 n2)))
+         (x2 (nth 2 n2))
+         (sigma1 (nth 3 n1))
+         (tau1 (nth 4 n1))
+         (sigma2 (nth 3 n2))
+         (tau2 (nth 4 n2))
+         (sigma (pairlis$ (strip-cars sigma1)
+                          (acl2::sublis-var-lst
+                           (pairlis$ y1 (sublis-var-to-terms y2 tau2))
+                           (strip-cdrs sigma1))))
+         (tau (pairlis$ (strip-cars sigma2)
+                        (acl2::sublis-var-lst
+                         (pairlis$ y2 (sublis-var-to-terms y1 tau1))
+                         (strip-cdrs sigma2)))))
+    (list (nth 0 n1) (nth 0 n2) :quant (cons x2 sigma) tau '(:cross))))
+
+(defun zqr-cross-1 (n1 nones sources)
+  (declare (xargs :mode :program))
+  (cond ((endp nones) nil)
+        ((and (not (equal (nth 0 n1) (nth 0 (car nones))))
+              (not (member-equal (nth 0 (car nones)) sources))
+              (zqr-same-formula (nth 1 n1) (nth 1 (car nones))))
+         (zqr-cross-pair n1 (car nones)))
+        (t (zqr-cross-1 n1 (cdr nones) sources))))
+
+(defun zqr-cross (nones all sources targets)
+
+; Returns pairs.  Sources are the calls already replaced, and targets the
+; calls they are replaced by, which stay.
+
+  (declare (xargs :mode :program))
+  (if (endp nones)
+      nil
+    (let* ((n1 (car nones))
+           (pair (and (not (member-equal (nth 0 n1) targets))
+                      (zqr-cross-1 n1 all sources)))
+           (rest (zqr-cross (cdr nones) all
+                            (if pair (cons (nth 0 n1) sources) sources)
+                            (if pair (cons (nth 1 pair) targets) targets))))
+      (if pair (cons pair rest) rest))))
+
+;;; Planning the calls of a clause.
+
+(defun zqr-occurs-any (olds term)
+  (declare (xargs :mode :program))
+  (and (consp olds)
+       (or (acl2::occur (car olds) term)
+           (zqr-occurs-any (cdr olds) term))))
+
+(defun zqr-cross-ok (cross olds)
+
+; Drop a cross pair whose calls contain a call that is replaced otherwise:
+; that replacement may make the two calls the same anyway, and both together
+; could swap them.
+
+  (declare (xargs :mode :program))
+  (cond ((endp cross) nil)
+        ((or (zqr-occurs-any olds (nth 0 (car cross)))
+             (zqr-occurs-any olds (nth 1 (car cross))))
+         (zqr-cross-ok (cdr cross) olds))
+        (t (cons (car cross) (zqr-cross-ok (cdr cross) olds)))))
+
+(defun zqr-plan-clause (calls clause laws seen depth names ctx wrld state)
+
+; Returns (mv erp (pairs . nones) state): pairs (call new . just) to
+; substitute, and (call formula fresh sigma tau) for quantifier calls with no
+; function.
+
+  (declare (xargs :mode :program :stobjs state))
+  (cond
+   ((endp calls) (value (cons nil nil)))
+   ((member-equal (car calls) seen)
+    (zqr-plan-clause (cdr calls) clause laws seen depth names ctx wrld state))
+   (t
+    (er-let* ((r (zqr-plan-call (car calls) (zqr-hyps (car calls) clause)
+                                laws t (acl2::all-vars1-lst clause nil) depth
+                                names ctx wrld state))
+              (rest (zqr-plan-clause (cdr calls) clause laws seen depth names
+                                     ctx wrld state)))
+      (cond ((null r) (value rest))
+            ((eq (car r) :none)
+             (value (if (cdr r)
+                        (cons (car rest)
+                              (cons (cons (car calls) (cdr r)) (cdr rest)))
+                      rest)))
+            (t (value (cons (cons (cons (car calls) r) (car rest))
+                            (cdr rest)))))))))
+
+(defun zqr-occurs-in-other (call pairs)
+  (declare (xargs :mode :program))
+  (cond ((endp pairs) nil)
+        ((and (not (equal call (car (car pairs))))
+              (acl2::occur call (car (car pairs))))
+         t)
+        (t (zqr-occurs-in-other call (cdr pairs)))))
+
+(defun zqr-outermost-pairs (pairs all)
+
+; Drop a pair whose call occurs inside the call of another pair: it is
+; replaced along with that call, or planned again later.
+
+  (declare (xargs :mode :program))
+  (cond ((endp pairs) nil)
+        ((zqr-occurs-in-other (car (car pairs)) all)
+         (zqr-outermost-pairs (cdr pairs) all))
+        (t (cons (car pairs) (zqr-outermost-pairs (cdr pairs) all)))))
+
+;;; Justification of (equal call new).
+
+(defun zqr-instance (info call terms)
+  (declare (xargs :mode :program))
+  `(:instance ,(nth 4 info)
+              ,@(pairlis$ (nth 0 info) (pairlis$ (cdr call) nil))
+              ,@(pairlis$ (nth 2 info) (pairlis$ terms nil))))
+
+(defun zqr-def (info call)
+  (declare (xargs :mode :program))
+  `(:instance ,(car call)
+              ,@(pairlis$ (nth 0 info) (pairlis$ (cdr call) nil))))
+
+(defun zqr-by-multiplicity-runes (names wrld)
+
+; Coi's rules that rewrite a quantifier call in a conclusion to its body at a
+; hidden witness.  They are disabled in justification goals, where the calls
+; must stay for the hint.
+
+  (declare (xargs :mode :program))
+  (cond ((endp names) nil)
+        ((getpropc (acl2::add-suffix (car names) "-BY-MULTIPLICITY")
+                   'acl2::theorem nil wrld)
+         (cons (acl2::add-suffix (car names) "-BY-MULTIPLICITY")
+               (zqr-by-multiplicity-runes (cdr names) wrld)))
+        (t (zqr-by-multiplicity-runes (cdr names) wrld))))
+
+(defun zqr-justification (pair wrld)
+
+; Returns (mv hint-keywords generalize-terms) for the goal
+; (implies (not (equal call new)) clause).
+
+  (declare (xargs :mode :program))
+  (let* ((call (nth 0 pair))
+         (new (nth 1 pair))
+         (kind (nth 2 pair))
+         (theory `(disable ,@(zqr-by-multiplicity-runes
+                              (zqr-binder-names-q (table-alist 'zq-table
+                                                               wrld))
+                              wrld))))
+    (if (eq kind :set)
+        ; Extensionality, and subset in both directions at its witnesses.
+        (mv `(:use ((:instance extensionality (x ,call) (y ,new))
+                    (:instance subset (x ,call) (y ,new))
+                    (:instance subset (x ,new) (y ,call)))
+              :in-theory ,theory)
+            `((subset ,call ,new) (subset ,new ,call)
+              (subset-witness ,call ,new) (subset-witness ,new ,call)))
+      (let* ((sigma (nth 3 pair))
+             (tau (nth 4 pair))
+             (used (nth 5 pair))
+             (info (zqr-info (car call) wrld))
+             (w (zqr-witnesses info call))
+             (wcall (cons (nth 5 info) (cdr call))))
+        (if (eq (car used) :const)
+            ; New has no bound variables: the body at the witness is new,
+            ; and the -suff/-necc theorem at any point (sigma) gives the
+            ; converse.
+            (let ((terms (acl2::sublis-var-lst
+                          (pairlis$ (car sigma)
+                                    (make-list (len (car sigma))
+                                               :initial-element acl2::*nil*))
+                          (strip-cdrs (cdr sigma)))))
+              (mv `(:use (,(zqr-def info call)
+                          ,(zqr-instance info call terms))
+                    :in-theory ,theory)
+                  (list call wcall)))
+          (let* ((bound2 (car sigma))
+                 (sigma (cdr sigma))
+                 (info2 (zqr-info (car new) wrld))
+                 (w2 (zqr-witnesses info2 new))
+                 (wcall2 (cons (nth 5 info2) (cdr new)))
+                 ; old at sigma(w2), new at tau(w)
+                 (sig-w2 (acl2::sublis-var-lst (pairlis$ bound2 w2)
+                                               (strip-cdrs sigma)))
+                 (tau-w (acl2::sublis-var-lst
+                         (pairlis$ (strip-cars sigma) w)
+                         (sublis-var-to-terms bound2 tau))))
+            (mv `(:use (,(zqr-def info call)
+                        ,(zqr-def info2 new)
+                        ,(zqr-instance info call sig-w2)
+                        ,(zqr-instance info2 new tau-w))
+                  :in-theory ,theory)
+                (list call new wcall wcall2))))))))
+
+;;; The computed hint.
+;;;
+;;; At a stable goal it plans the binder calls of the clause and replaces
+;;; them with the verified clause processor equality-substitute-clause, which
+;;; adds a justification goal (implies (not (equal call new)) clause) for
+;;; each.  On a justification goal (recognized by its first literal) it gives
+;;; the :use hint above, and on the goal that produces it generalizes the
+;;; calls and witnesses to fresh variables with the verified clause processor
+;;; generalize-termlist-cp.  The hint stays active below, with depth one
+;;; less, so the inner calls of a nested quantifier or set-builder (which
+;;; appear in the justification goal at the witnesses) are rewritten and
+;;; justified in turn.
+
+(defconst *zqr-depth* 6)
+
+(defun zqr-find-pending (lit pending)
+  (declare (xargs :mode :program))
+  (cond ((endp pending) nil)
+        ((equal lit `(equal ,(nth 0 (car pending)) ,(nth 1 (car pending))))
+         (car pending))
+        (t (zqr-find-pending lit (cdr pending)))))
+
+(defun zqr-pairs-to-alist (pairs)
+  (declare (xargs :mode :program))
+  (if (endp pairs)
+      nil
+    (acons (nth 0 (car pairs)) (nth 1 (car pairs))
+           (zqr-pairs-to-alist (cdr pairs)))))
+
+(defun zqr-computed (mode laws pending seen depth clause stable world ctx
+                          state)
+  (declare (xargs :mode :program :stobjs state))
+  (cond
+   ((and (consp mode) (eq (car mode) :gen))
+    (value `(:computed-hint-replacement
+             ((zqr-computed :main ',laws nil ',seen ',depth clause
+                            stable-under-simplificationp world ctx state))
+             :clause-processor
+             (acl2::generalize-termlist-cp clause '(,(cdr mode) zqw)))))
+   ((zqr-find-pending (car clause) pending)
+    (mv-let (kw gen)
+      (zqr-justification (zqr-find-pending (car clause) pending) world)
+      (value `(:computed-hint-replacement
+               ((zqr-computed '(:gen . ,gen) ',laws nil ',seen ',(1- depth)
+                              clause stable-under-simplificationp world ctx
+                              state))
+               ,@kw))))
+   ((or (not stable) (zp depth)) (value nil))
+   (t
+    (let ((names (zqr-binder-names world)))
+      (er-let* ((r (zqr-plan-clause (zqr-calls-lst clause names nil) clause
+                                    laws seen depth names ctx world state)))
+        (let* ((pairs (append (car r)
+                              (zqr-cross-ok (zqr-cross (cdr r) (cdr r) nil nil)
+                                            (strip-cars (car r)))))
+               (pairs (zqr-outermost-pairs pairs pairs)))
+          (value
+           (and pairs
+                `(:computed-hint-replacement
+                  ((zqr-computed :main ',laws ',pairs
+                                 ',(append (strip-cars pairs) seen) ',depth
+                                 clause stable-under-simplificationp world ctx
+                                 state))
+                  :clause-processor
+                  (acl2::equality-substitute-clause
+                   clause ',(zqr-pairs-to-alist pairs) state))))))))))
+
+(defmacro quant-rewrite ()
+  `(zqr-computed :main nil nil nil *zqr-depth* clause
+                 stable-under-simplificationp world ctx state))
+
+(defmacro quant-rewrite-laws ()
+  `(zqr-computed :main t nil nil *zqr-depth* clause
+                 stable-under-simplificationp world ctx state))
+
+;;; When no function matches.  A hint cannot define functions, so:
+;;;
+;;;   (defquants f1 ... fn), with each fi a quantified formula or set-builder,
+;;;   introduces the functions for them (as elaboration does for a theorem),
+;;;   and nothing else; the report of quant-rewrite prints such an event.
+;;;
+;;;   (with-quant-functions event), for a thmz, defthmz or defthmdz event
+;;;   whose hints use quant-rewrite: a pre-pass.  The formula is first tried
+;;;   with prove$ (with its hints); the formulas reported as having no function
+;;;   are introduced with defquants, the props reported as missing are added
+;;;   to the :props of the event, and the pre-pass is repeated (at most
+;;;   :rounds times); then the event itself is run.  So the proof is done once
+;;;   more for each round.
+
+(defmacro defquants (&rest formulas)
+  `(make-event
+    (er-let* ((pr (elab-quantifiers '(list ,@formulas) nil 'defquants state)))
+      (value (cons 'progn (or (cdr pr) '((value-triple :none))))))))
+
+(defun zqr-event-parts (event)
+
+; (formula . keyword-args) of a thmz, defthmz or defthmdz event.
+
+  (declare (xargs :mode :program))
+  (if (eq (car event) 'thmz)
+      (cons (cadr event) (cddr event))
+    (cons (caddr event) (cdddr event))))
+
+(defun zqr-add-props (event props)
+  (declare (xargs :mode :program))
+  (let* ((pos (if (eq (car event) 'thmz) 2 3))
+         (args (nthcdr pos event))
+         (old (cadr (assoc-keyword :props args))))
+    (append (take pos event)
+            (list :props (union-eq old props))
+            (thmz-remove-props args))))
+
+(defun zqr-prepass (event rounds state)
+  (declare (xargs :mode :program :stobjs state))
+  (let* ((parts (zqr-event-parts event))
+         (ctx 'with-quant-functions))
+    (er-let* ((pr (elab-quantifiers (car parts) nil ctx state)))
+      (cond
+       ((cdr pr)
+        ; The functions of the formula itself first.
+        (value `(progn ,@(cdr pr)
+                       (with-quant-functions ,event :rounds ,rounds))))
+       ((zp rounds) (value event))
+       (t
+        (er-let* ((tterm (acl2::translate (car pr) t t t ctx (w state)
+                                          state)))
+          (let* ((user (cadr (assoc-keyword :props (cdr parts))))
+                 (props (cons 'zfc (set-difference-eq
+                                    (union-eq user
+                                              (zq-theorem-props tterm
+                                                                (w state)))
+                                    '(zfc))))
+                 (form (extend-with-props (car pr) props))
+                 (hints (cadr (assoc-keyword :hints (cdr parts))))
+                 (state (f-put-global 'zqr-missing nil state))
+                 (state (f-put-global 'zqr-missing-props nil state)))
+            (er-let* ((ok (with-output! :off :all
+                            (acl2::prove$ form :hints hints))))
+              (let ((missing (f-get-global 'zqr-missing state))
+                    (mprops (f-get-global 'zqr-missing-props state)))
+                (cond
+                 ((or ok (and (null missing) (null mprops)))
+                  (value event))
+                 (t
+                  (value `(progn
+                            ,@(and missing `((defquants ,@missing)))
+                            (with-quant-functions
+                             ,(if mprops (zqr-add-props event mprops) event)
+                             :rounds ,(1- rounds)))))))))))))))
+
+(defmacro with-quant-functions (event &key (rounds '3))
+  `(make-event (zqr-prepass ',event ,rounds state)))
