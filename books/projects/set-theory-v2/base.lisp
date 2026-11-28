@@ -739,6 +739,21 @@
                   x)))
 )
 
+(verify-guards union2)
+(verify-guards singleton)
+(verify-guards subset)
+(verify-guards insert)
+(verify-guards ztriple)
+(verify-guards negative-int-as-ztriple)
+(verify-guards integer-as-ztriple)
+(verify-guards numerator-as-ztriple)
+(verify-guards ratio-as-ztriple)
+(verify-guards rational-as-ztriple)
+(verify-guards complex-as-ztriple)
+(verify-guards character-as-ztriple)
+(verify-guards string-as-ztriple)
+(verify-guards symbol-as-ztriple)
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Scheme implementations:
 ;;;   zsub (implementing Comprehension)
@@ -981,3 +996,121 @@
             (table zfc-table
                    ',prop
                    '(and ,@props-calls)))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;; Set Ops
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(defunz inter (s)
+  (zsub x (union s) (forall y (implies (in y s) (in x y)))))
+
+(defun inter2 (x y)
+  (inter (pair x y)))
+
+(defunz diff (x y)
+  (zsub z x (not (in x y))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;; Relation & Function
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(defunz cartesian (a b)
+  (union (zimg x a (zimg y b (cons x y)))))
+
+(defunz relationp (r)
+  (forall p
+    (implies (in p r)
+             (consp p))))
+
+(defunz dom (r)
+  (zimg p (zsub q r (consp q)) (car p)))
+
+(defunz ran (r)
+  (zimg p (zsub q r (consp q)) (cdr p)))
+
+(defunz inverse (r)
+  (zimg p (zsub q r (consp q)) (cons (cdr p) (car p))))
+
+(defunz funp (f)
+  (and (relationp f)
+       (forall (x y z)
+         (implies (and (in (cons x y) f)
+                       (in (cons x z) f))
+                  (equal x z)))))
+
+(defun maps (f a b)
+  (and (funp f)
+       (equal (dom f) a)
+       (subset (ran f) b)))
+
+(defchoose apply-choice (y) (f x)
+  (in (cons x y) f))
+
+(defun apply (f x)
+  (if (in x (dom f))
+      (apply-choice f x)
+    0))
+
+(defunz restrict (f c)
+  (zsub p f (and (consp p) (in (car p) c))))
+
+(defunz ran-restrict (f c)
+  (ran (restrict f c)))
+
+(defun injectivep (f)
+  (and (funp f) (funp (inverse f))))
+
+(defun bijective (f a b)
+  (and (funp f)
+       (equal (dom f) a)
+       (equal (ran f) b)))
+
+(defunz transitive-on (a r)
+  (forall (x y z)
+    (implies (and (in x a) (in y a) (in z a)
+                  (in (cons x y) r)
+                  (in (cons y z) r))
+             (in (cons x z) r))))
+
+(defunz trichotomy-on (a r)
+  (forall (x y)
+    (implies (and (in x a) (in y a))
+             (or (in (cons x y) r)
+                 (in (cons y x) r)
+                 (equal x y)))))
+
+(defunz irreflexive-on (a r)
+  (forall x (implies (in x a) (not (in (cons x x) r)))))
+
+(defunz total-order-on (a r)
+  (and (transitive-on a r)
+       (trichotomy-on a r)
+       (irreflexive-on a r)))
+
+(defunz order-preserving (f a r s)
+  (forall (x y)
+    (implies (and (in x a) (in y a))
+             (equal (in (cons x y) r)
+                    (in (cons (apply f x)
+                              (apply f y))
+                        s)))))
+
+(defunz isomorphic (a r b s)
+  (exists f
+    (and (bijective f a b)
+         (order-preserving f a r s))))
+
+(defunz leastp (x a r)
+  (and (in x a)
+       (forall y (implies (and (in y a) (not (equal x y)))
+                          (in (cons x y) r)))))
+
+(defunz well-order-on (a r)
+  (and (total-order-on a r)
+       (forall b
+         (implies (subset b a)
+                  (exists x (leastp x b r))))))
+
+(defunz pred (a x r)
+  (zsub y a (in (cons y x) r)))
+       
