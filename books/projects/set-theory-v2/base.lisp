@@ -575,10 +575,9 @@
 
 ; Axiom of Extensionality: Two sets are equal iff they have the same elements.
 (defthmdz extensionality
-  (implies (and (subset x y)
-                (subset y x))
-           (equal (equal x y)
-                  t)))
+  (equal (equal x y)
+         (and (subset x y)
+              (subset y x))))
 
 ; We avoid errors due to guard verification depending on local events.
 ; This event is local to the surrounding encapsulate.
@@ -1001,11 +1000,32 @@
 ;;; Set Ops
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
+(defthmz in-union2
+  (equal (in x (union2 a b))
+         (or (in x a) (in x b)))
+  :hints ((witness a b)))
+
 (defunz inter (s)
   (zsub x (union s) (forall y (implies (in y s) (in x y)))))
 
+(defthmz in-inter
+  (equal (in x (inter s))
+         (and (not (equal s 0))
+              (forall y (implies (in y s) (in x y)))))
+  :hints ((witness (min-in s))))
+
 (defun inter2 (x y)
   (inter (pair x y)))
+
+(defthmz pair-not-0
+  (not (equal (pair a b) 0))
+  :hints (("Goal" :in-theory (enable extensionality))
+          (witness a)))
+
+(defthmz in-inter2
+  (equal (in x (inter2 a b))
+         (and (in x a) (in x b)))
+  :hints ((witness a b)))
 
 (defunz diff (x y)
   (zsub z x (not (in x y))))
@@ -1016,6 +1036,13 @@
 
 (defunz cartesian (a b)
   (union (zimg x a (zimg y b (cons x y)))))
+
+(defthmz in-cartesian
+  (equal (in x (cartesian a b))
+         (and (consp x)
+              (in (car x) a)
+              (in (cdr x) b)))
+  :hints ((witness (zimg y b (cons (car x) y)))))
 
 (defunz relationp (r)
   (forall p
