@@ -1117,7 +1117,7 @@
                        (in (cons x z) f))
                   (equal y z)))))
 
-(defun maps (f a b)
+(defun maps (f a b) ; f: A -> B
   (and (funp f)
        (equal (dom f) a)
        (subset (ran f) b)))
@@ -1130,17 +1130,57 @@
       (apply-choice f x)
     0))
 
+(defthmz apply-rewrite
+  (implies (in (cons x y) f)
+           (in (cons x (apply f x)) f))
+  :hints (("Goal" :use apply-choice)
+          (witness y)))
+
+(in-theory (disable apply))
+
+(defthmz in-funp
+  (implies (funp f)
+           (equal (in p f)
+                  (and (consp p)
+                       (in (car p) (dom f))
+                       (equal (cdr p) (apply f (car p))))))
+  :hints ((witness (:tuple (car p)
+                           (cdr p)
+                           (apply f (car p)))
+                   p)))
+
 (defunz restrict (f c)
   (zsub p f (and (consp p) (in (car p) c))))
 
 (defunz ran-restrict (f c)
   (ran (restrict f c)))
 
+(defthmz in-ran-restrict-implies-in-cons-lemma
+  (implies (and (in x c) (in (cons x y) f))
+           (exists z (and (in z c) (in (cons z y) f))))
+  :hints ((witness x)))
+
+(defthmz in-ran-restrict-implies-in-cons
+  (implies (in y (ran-restrict f c))
+           (exists x (and (in x c)
+                          (in (cons x y) f)))))
+
+(defthmz in-cons-implies-in-ran-restrict
+  (implies (and (in x c) (in (cons x y) f))
+           (in y (ran-restrict f c)))
+  :hints ((witness x)))
+
+(defthmz in-ran-restrict
+  (equal (in y (ran-restrict f c))
+         (exists x (and (in x c) (in (cons x y) f))))
+  :hints (("Goal" :in-theory (disable ran-restrict)
+                  :cases ((in y (ran-restrict f c))))))
+
 (defun injectivep (f)
   (and (funp f) (funp (inverse f))))
 
-(defun bijective (f a b)
-  (and (funp f)
+(defun bijectivep (f a b)
+  (and (injectivep f)
        (equal (dom f) a)
        (equal (ran f) b)))
 
@@ -1176,7 +1216,7 @@
 
 (defunz isomorphic (a r b s)
   (exists f
-    (and (bijective f a b)
+    (and (bijectivep f a b)
          (order-preserving f a r s))))
 
 (defunz leastp (x a r)
@@ -1192,4 +1232,14 @@
 
 (defunz pred (a x r)
   (zsub y a (in (cons y x) r)))
-       
+    
+;; Kunen's lemma 6.1   
+(defthmz well-order-implies-not-isomorphic-pred
+  (implies (and (well-order-on a r)
+                (in x a))
+           (not (isomorphic a r
+                            (pred a x r) r)))
+  :hints (("Goal" :in-theory (disable well-order-on
+                                      isomorphic
+                                      )))
+  :rule-classes nil)
