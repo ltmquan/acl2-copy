@@ -70,7 +70,7 @@
  (let* ((wrld (w state))
         (name (zs-lookup (zs-key :zimg '(a c) 'w 'a '(pair w c)) nil wrld)))
    (equal (zq-untranslate-preprocess (list name 'p 'w) wrld)
-          '(zimg acl2::w1 p (pair acl2::w1 w)))))
+          '(zimg acl2::w$ p (pair acl2::w$ w)))))
 
 ;;; Errors and the table guard
 
@@ -79,3 +79,15 @@
 
 (acl2::must-fail
  (table zfc-table 'singletons$prop '(zimg singletons (a) x a (cons x x) nil)))
+
+; A bound variable is renamed when it occurs anywhere in the term printed,
+; not only in the arguments of the set.
+(assert-event
+ (let* ((wrld (w state))
+        (name (zs-lookup (zs-key :zimg '(a c) 'w 'a '(pair w c)) nil wrld)))
+   (equal (zq-untranslate-preprocess
+           (list 'if (list 'in 'w 'a) (list 'in 'w (list name 'a 'c)) ''nil)
+           wrld)
+          (list 'if '(in w a)
+                '(in w (zimg acl2::w$ a (pair acl2::w$ c)))
+                ''nil))))

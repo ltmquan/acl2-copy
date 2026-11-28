@@ -59,7 +59,12 @@
                      (exists x (and (in x a)
                                     (equal (app f x) y))))))
 
-(assert-event (equal (acl2::formals 'zq$2 (w state)) '(a f y)))
+(defun surjective-q-inner (wrld)
+  (declare (xargs :mode :program))
+  (car (caddr (cadr (cadr (acl2::formula 'surjective-q-necc nil wrld))))))
+
+(assert-event (equal (acl2::formals (surjective-q-inner (w state)) (w state))
+                     '(a f y)))
 
 ;;; Proofs with only coi's hints
 
@@ -122,17 +127,19 @@
 ; Zq$1 is the exists of in-union.
 (assert-event
  (equal (zq-untranslate-preprocess '(zq$1 a x) (w state))
-        '(exists y (if (in a y) (in y x) 'nil))))
+        '(exists y$ (if (in a y$) (in y$ x) 'nil))))
 
 ; The bound variable y is renamed, since it occurs in the arguments.
 (assert-event
  (equal (zq-untranslate-preprocess '(zq$1 a y) (w state))
-        '(exists y1 (if (in a y1) (in y1 y) 'nil))))
+        '(exists y$ (if (in a y$) (in y$ y) 'nil))))
 
 ; Nested: surjective-q's inner exists, inside a term.
 (assert-event
- (equal (zq-untranslate-preprocess '(not (zq$2 a f x)) (w state))
-        '(not (exists x1 (if (in x1 a) (equal (app f x1) x) 'nil)))))
+ (equal (zq-untranslate-preprocess
+         (list 'not (list (surjective-q-inner (w state)) 'a 'f 'x))
+         (w state))
+        '(not (exists x$ (if (in x$ a) (equal (app f x$) x) 'nil)))))
 
 ; Functions defined with defunz are not affected.
 (assert-event

@@ -438,6 +438,22 @@
         (zq-fresh-var v avoid (1+ n))
       v2)))
 
+(defun zq-display-var (v avoid n)
+  (declare (xargs :mode :program))
+  (let ((v2 (if (eql n 0)
+                (packn-pos (list v '$) v)
+              (packn-pos (list v '$ n) v))))
+    (if (member-eq v2 avoid)
+        (zq-display-var v avoid (1+ n))
+      v2)))
+
+(defun zq-display-vars (vars avoid)
+  (declare (xargs :mode :program))
+  (if (endp vars)
+      nil
+    (let ((v (zq-display-var (car vars) avoid 0)))
+      (acons (car vars) v (zq-display-vars (cdr vars) (cons v avoid))))))
+
 (defun zq-fresh-vars (vars avoid)
 
 ; Returns an alist mapping each of vars to a variable not in avoid, all
@@ -450,14 +466,16 @@
       (acons (car vars) v (zq-fresh-vars (cdr vars) (cons v avoid))))))
 
 (mutual-recursion
- (defun zq-display-term (term tbl)
+ (defun zq-display-term (term tbl avoid)
+
    (declare (xargs :mode :program))
    (cond
     ((or (acl2::variablep term) (acl2::fquotep term)) term)
     ((consp (car term)) ; lambda
      (cons (list 'lambda (cadr (car term))
-                 (zq-display-term (caddr (car term)) tbl))
-           (zq-display-term-lst (cdr term) tbl)))
+                 (zq-display-term (caddr (car term)) tbl
+                                  (union-eq (cadr (car term)) avoid)))
+           (zq-display-term-lst (cdr term) tbl avoid)))
     (t
      (let ((entry (cdr (assoc-eq (car term) tbl))))
        (if (and entry
@@ -469,33 +487,37 @@
                              (list (nth 2 entry))
                            (nth 2 entry)))
                   (tbody (nth 3 entry))
-                  (ren (zq-fresh-vars bound
-                                      (acl2::all-vars1-lst (cdr term) nil)))
+                  (ren (zq-display-vars bound
+                                        (union-eq
+                                         (acl2::all-vars1-lst (cdr term) nil)
+                                         avoid)))
                   (alist (append ren (pairlis$ formals (cdr term))))
-                  (vars (strip-cdrs ren)))
+                  (vars (strip-cdrs ren))
+                  (avoid2 (union-eq vars avoid)))
              (if setp
                  (list (if (eq kind :zsub) 'zsub 'zimg)
                        (car vars)
                        (zq-display-term (acl2::sublis-var alist (car tbody))
-                                        tbl)
+                                        tbl avoid2)
                        (zq-display-term (acl2::sublis-var alist (cadr tbody))
-                                        tbl))
+                                        tbl avoid2))
                (list kind
                      (if (cdr vars) vars (car vars))
-                     (zq-display-term (acl2::sublis-var alist tbody) tbl))))
-         (cons (car term) (zq-display-term-lst (cdr term) tbl)))))))
- (defun zq-display-term-lst (terms tbl)
+                     (zq-display-term (acl2::sublis-var alist tbody) tbl
+                                      avoid2))))
+         (cons (car term) (zq-display-term-lst (cdr term) tbl avoid)))))))
+ (defun zq-display-term-lst (terms tbl avoid)
    (declare (xargs :mode :program))
    (if (endp terms)
        nil
-     (cons (zq-display-term (car terms) tbl)
-           (zq-display-term-lst (cdr terms) tbl)))))
+     (cons (zq-display-term (car terms) tbl avoid)
+           (zq-display-term-lst (cdr terms) tbl avoid)))))
 
 (defun zq-untranslate-preprocess (term wrld)
   (declare (xargs :mode :program))
   (let ((tbl (table-alist 'zq-display-table wrld)))
     (and tbl
-         (let ((new (zq-display-term term tbl)))
+         (let ((new (zq-display-term term tbl (acl2::all-vars term))))
            (and (not (equal new term))
                 new)))))
 

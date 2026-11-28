@@ -7,51 +7,51 @@
 
 ;;; Definitions with a zsub at the top
 
-(defunz inter (a b)
+(defunz tinter (a b)
   (zsub x a (in x b)))
 
-(assert-event (equal (len (acl2::formals 'inter (w state))) 2))
-(assert-event (acl2::getpropc 'inter$comprehension 'acl2::theorem nil
+(assert-event (equal (len (acl2::formals 'tinter (w state))) 2))
+(assert-event (acl2::getpropc 'tinter$comprehension 'acl2::theorem nil
                               (w state)))
-(assert-event (assoc-eq 'inter$prop (table-alist 'zfc-table (w state))))
+(assert-event (assoc-eq 'tinter$prop (table-alist 'zfc-table (w state))))
 
-; The props of a theorem are found from its functions: inter$prop here.
-(defthmz in-inter
-  (equal (in z (inter a b))
+; The props of a theorem are found from its functions: tinter$prop here.
+(defthmz in-tinter
+  (equal (in z (tinter a b))
          (and (in z a) (in z b))))
 
 (assert-event
- (equal (acl2::formula 'in-inter nil (w state))
-        '(implies (if (force (zfc)) (force (inter$prop)) 'nil)
-                  (equal (in z (inter a b))
+ (equal (acl2::formula 'in-tinter nil (w state))
+        '(implies (if (force (zfc)) (force (tinter$prop)) 'nil)
+                  (equal (in z (tinter a b))
                          (if (in z a) (in z b) 'nil)))))
 
-(defunz diff (a b)
+(defunz tdiff (a b)
   (zsub x a (not (in x b))))
 
 ; A quantifier in the condition.
-(defunz big-inter (f)
+(defunz tbig-tinter (f)
   (zsub x (union f)
         (forall y (implies (in y f) (in x y)))))
 
-(defthmz in-big-inter
-  (implies (and (in z (big-inter f))
+(defthmz in-tbig-tinter
+  (implies (and (in z (tbig-tinter f))
                 (in y f))
            (in z y))
   :hints ((quant::skosimp) (quant::inst?)))
 
 ;;; Set-builders inside formulas
 
-; A set-builder with the formula of inter becomes a call of inter.
-(defthmz zsub-is-inter
+; A set-builder with the formula of tinter becomes a call of tinter.
+(defthmz zsub-is-tinter
   (equal (zsub y u (in y v))
-         (inter u v))
+         (tinter u v))
   :rule-classes nil)
 
 (assert-event
- (equal (acl2::formula 'zsub-is-inter nil (w state))
-        '(implies (if (force (zfc)) (force (inter$prop)) 'nil)
-                  (equal (inter u v) (inter u v)))))
+ (equal (acl2::formula 'zsub-is-tinter nil (w state))
+        '(implies (if (force (zfc)) (force (tinter$prop)) 'nil)
+                  (equal (tinter u v) (tinter u v)))))
 
 ; A new set-builder gets a generated function and its prop.
 (defthmz in-zsub-pair
@@ -66,17 +66,17 @@
         (equal (car (caddr hyps)) 'force))))
 
 ; The props of functions defined from sets are found through definitions.
-(defunz self-inter (a)
-  (inter a a))
+(defunz self-tinter (a)
+  (tinter a a))
 
-(defthmz self-inter-is-identity
-  (equal (in z (self-inter a))
+(defthmz self-tinter-is-identity
+  (equal (in z (self-tinter a))
          (in z a)))
 
 (assert-event
- (acl2::member-equal '(force (inter$prop))
+ (acl2::member-equal '(force (tinter$prop))
                      (acl2::flatten-ands-in-lit
-                      (cadr (acl2::formula 'self-inter-is-identity nil
+                      (cadr (acl2::formula 'self-tinter-is-identity nil
                                            (w state))))))
 
 ; Nested: a set-builder whose set is a set-builder.
@@ -90,7 +90,7 @@
  (let* ((wrld (w state))
         (name (zs-lookup (zs-key :zsub '(a b c) 'x '(pair a b) '(in x c)) nil wrld)))
    (equal (zq-untranslate-preprocess (list name 'p 'q 'x) wrld)
-          '(zsub x1 (pair p q) (in x1 x)))))
+          '(zsub x$ (pair p q) (in x$ x)))))
 
 ;;; Errors and the table guard
 
@@ -100,4 +100,4 @@
 
 ; Zfc-table refuses an entry that does not name the event zsub-define makes.
 (acl2::must-fail
- (table zfc-table 'inter$prop '(zsub inter (a b) x a (not (in x b)) nil)))
+ (table zfc-table 'tinter$prop '(zsub tinter (a b) x a (not (in x b)) nil)))
