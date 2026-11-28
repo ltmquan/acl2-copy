@@ -725,11 +725,34 @@
                   (cons law (nth 4 st)) (nth 5 st))
             (zqr-add-used law (cdr states))))))
 
-(defun zqr-choose-state (states kind call wrld)
+;;; Booleans.  The equality of a call and its replacement is proved, but the
+;;; bodies are rewritten preserving only iff.  Two exists calls with
+;;; non-boolean bodies return the values of their bodies at different
+;;; witnesses, so they may differ even when the bodies are iff-equivalent at
+;;; every point.  So only calls whose bodies are boolean (by type-set) are
+;;; planned, and only boolean replacements are taken.
+
+(defun zqr-boolean-p (term ens wrld)
+  (declare (xargs :mode :program))
+  (mv-let (ts ttree)
+    (acl2::type-set term nil nil nil ens wrld nil nil nil)
+    (declare (ignore ttree))
+    (acl2::ts-subsetp ts acl2::*ts-boolean*)))
+
+(defun zqr-boolean-fn-p (fn ens wrld)
+
+; The body of the quantified function fn is boolean.
+
+  (declare (xargs :mode :program))
+  (let ((info (zqr-info fn wrld)))
+    (and info (zqr-boolean-p (nth 3 info) ens wrld))))
+
+(defun zqr-choose-state (states kind call ens wrld)
 
 ; The first (most simplified) state with a replacement: (new (bound2 . sigma)
 ; tau used extras), with used starting with :const when the bound variables
-; are gone; or :same if a state gives call itself; or nil.
+; are gone; or :same if a state gives call itself; or nil.  The replacement
+; must be boolean.
 
   (declare (xargs :mode :program))
   (if (endp states)
@@ -738,13 +761,16 @@
            (bound2 (nth 0 st))
            (new (nth 1 st)))
       (if (not (intersectp-eq bound2 (acl2::all-vars new)))
-          (list new (cons bound2 (nth 2 st)) nil (cons :const (nth 4 st))
-                (nth 5 st))
+          (if (zqr-boolean-p new ens wrld)
+              (list new (cons bound2 (nth 2 st)) nil (cons :const (nth 4 st))
+                    (nth 5 st))
+            (zqr-choose-state (cdr states) kind call ens wrld))
         (let ((found (zqr-find kind bound2 new wrld)))
           (cond ((equal found call) :same)
-                (found (list found (cons bound2 (nth 2 st)) (nth 3 st)
-                             (nth 4 st) (nth 5 st)))
-                (t (zqr-choose-state (cdr states) kind call wrld))))))))
+                ((and found (zqr-boolean-fn-p (car found) ens wrld))
+                 (list found (cons bound2 (nth 2 st)) (nth 3 st)
+                       (nth 4 st) (nth 5 st)))
+                (t (zqr-choose-state (cdr states) kind call ens wrld))))))))
 
 ;;; Splitting over a disjunction (a law, used when nothing else gives a
 ;;; replacement): (exists X (and ... (or q1 q2) ...)) is the or of the
@@ -802,22 +828,52 @@
   (declare (xargs :mode :program))
   (pairlis$ vars (make-list (len vars) :initial-element acl2::*nil*)))
 
-(defun zqr-or-case (st0 sti)
+(defun zqr-or-case (st0 ch)
 
-; For the state st0 (before splitting) and the final state sti of a case:
-; (term point extras), where point gives the original bound variables of the
-; case (for the -suff/-necc theorem of the call), and extras are the case's
-; extras and those of st0, as for a call with no bound variables left.
+; For the state st0 (before splitting) and the replacement ch of a case (as
+; from zqr-choose-state), a case of the or-split, over the original bound
+; variables X of the call:
+;
+;   (:const term point extras): the case is the quantifier-free term; point
+;   gives X (for the -suff/-necc theorem of the call);
+;   (:call term sigma tau bound extras): the case is the call term, with
+;   bound variables bound; sigma maps X to terms over bound, tau maps bound to
+;   terms over X.
+;
+; Extras are those of st0 and of the case, mapped as for a replacement.
 
   (declare (xargs :mode :program))
-  (let* ((nil-i (zqr-nil-alist (nth 0 sti)))
-         (sig-i (pairlis$ (strip-cars (nth 2 sti))
-                          (acl2::sublis-var-lst nil-i
-                                                (strip-cdrs (nth 2 sti)))))
-         (point (acl2::sublis-var-lst sig-i (strip-cdrs (nth 2 st0))))
-         (extras (append (zqr-map-extras (nth 5 st0) nil sig-i)
-                         (zqr-map-extras (nth 5 sti) (nth 3 st0) nil-i))))
-    (list (nth 1 sti) point extras)))
+  (let* ((bound-i (car (nth 1 ch)))
+         (sigma-i (cdr (nth 1 ch)))
+         (tau-i (nth 2 ch))
+         (extras-i (nth 4 ch))
+         (sigma0 (nth 2 st0))
+         (tau0 (nth 3 st0)))
+    (if (eq (car (nth 3 ch)) :const)
+        (let* ((nil-i (zqr-nil-alist bound-i))
+               (sig-i (pairlis$ (strip-cars sigma-i)
+                                (acl2::sublis-var-lst nil-i
+                                                      (strip-cdrs sigma-i))))
+               (point (acl2::sublis-var-lst sig-i (strip-cdrs sigma0)))
+               (extras (append (zqr-map-extras (nth 5 st0) nil sig-i)
+                               (zqr-map-extras extras-i tau0 nil-i))))
+          (list :const (nth 0 ch) point extras))
+      (let* ((sigma (pairlis$ (strip-cars sigma0)
+                              (acl2::sublis-var-lst sigma-i
+                                                    (strip-cdrs sigma0))))
+             (tau (pairlis$ bound-i
+                            (acl2::sublis-var-lst
+                             tau0
+                             (sublis-var-to-terms bound-i tau-i))))
+             (extras (append (zqr-map-extras (nth 5 st0) nil sigma-i)
+                             (zqr-map-extras extras-i tau0 nil))))
+        (list :call (nth 0 ch) sigma tau bound-i extras)))))
+
+(defun zqr-or-split-term (kind cases)
+  (declare (xargs :mode :program))
+  (if (eq kind 'exists)
+      (zqr-disjoin (strip-cadrs cases))
+    (zqr-conjoin (strip-cadrs cases))))
 
 ;;; The planner.  For a call of a binder, plan-call rewrites what the binder
 ;;; binds over and returns the call to replace it with.  Inner binder calls
@@ -977,17 +1033,21 @@
           (fresh (strip-cdrs ren))
           (body (acl2::sublis-var (append ren (pairlis$ formals (cdr call)))
                                   tbody)))
+     (if (not (zqr-boolean-p tbody (acl2::ens state) wrld))
+         (value nil)
      (er-let* ((states (zqr-simplify 8 kind fresh body
                                      (zqr-identity fresh) (zqr-identity fresh)
                                      nil laws hyps record
                                      (union-eq fresh avoid) depth names ctx
                                      wrld state)))
-       (let ((ch (zqr-choose-state states kind call wrld))
+       (let ((ch (zqr-choose-state states kind call (acl2::ens state) wrld))
              (last (car states)))
          (cond
-          ((eq ch :same) (value nil))
-          (ch (value (list* (car ch) :quant (cdr ch))))
+          ((and ch (not (eq ch :same)))
+           (value (list* (car ch) :quant (cdr ch))))
           (t
+           ; No better function (or only call itself): try splitting over a
+           ; disjunction.
            (er-let* ((cases (if laws
                                 (zqr-plan-or-cases
                                  (zqr-or-split-bodies kind (nth 1 last))
@@ -995,11 +1055,18 @@
                                  (union-eq (nth 0 last) avoid) depth names ctx
                                  wrld state)
                               (value nil))))
-             (if (and cases (not (member-eq nil cases)))
-                 (value (list (if (eq kind 'exists)
-                                  (zqr-disjoin (strip-cars cases))
-                                (zqr-conjoin (strip-cars cases)))
+             (if (and cases
+                      (not (member-eq nil cases))
+                      (zqr-boolean-p (zqr-or-split-term kind cases)
+                                     (acl2::ens state) wrld))
+                 (value (list (zqr-or-split-term kind cases)
                               :quant-or cases fresh))
+               (if (eq ch :same)
+                   ; Unchanged.  For zqr-cross only (it is not reported): two
+                   ; such calls may still be the same up to the order of
+                   ; conjuncts and arguments.
+                   (value (list :none (list kind (nth 0 last) (nth 1 last))
+                                fresh (nth 2 last) (nth 3 last) :same))
                (let ((state (if record
                                 (zqr-note-missing
                                  (zqr-quant-formula kind (nth 0 last)
@@ -1007,13 +1074,13 @@
                                  state)
                               state)))
                  (value (list :none (list kind (nth 0 last) (nth 1 last))
-                              fresh (nth 2 last) (nth 3 last))))))))))))
+                              fresh (nth 2 last) (nth 3 last))))))))))))))
 
  (defun zqr-plan-or-cases (bodies st0 kind laws hyps record avoid depth names
                                   ctx wrld state)
 
-; The cases (term point extras) of an or-split, nil for a case that does not
-; become quantifier-free.
+; The cases of an or-split (see zqr-or-case), nil for a case with no
+; replacement (which is reported, if record).
 
    (declare (xargs :mode :program :stobjs state))
    (if (endp bodies)
@@ -1025,11 +1092,15 @@
                                      ctx wrld state))
                (rest (zqr-plan-or-cases (cdr bodies) st0 kind laws hyps record
                                         avoid depth names ctx wrld state)))
-       (let ((sti (car states)))
-         (value (cons (and (not (intersectp-eq (nth 0 sti)
-                                               (acl2::all-vars (nth 1 sti))))
-                           (zqr-or-case st0 sti))
-                      rest))))))
+       (let* ((ch (zqr-choose-state states kind nil (acl2::ens state) wrld))
+              (last (car states))
+              (state (if (and (null ch) record)
+                         (zqr-note-missing
+                          (zqr-quant-formula kind (nth 0 last) (nth 1 last)
+                                             wrld)
+                          state)
+                       state)))
+         (value (cons (and ch (zqr-or-case st0 ch)) rest))))))
 
  (defun zqr-plan-zsub (call sinfo hyps laws record avoid depth names ctx wrld
                             state)
@@ -1093,6 +1164,7 @@
                                     depth names ctx wrld state)))
          (cond
           ((null r) (value nil))
+          ((and (eq (car r) :none) (eq (nth 6 r) :same)) (value nil))
           ((eq (car r) :none)
            ; (:none (exists (x2) body) ...): report it as an image if it is
            ; one.
@@ -1135,14 +1207,42 @@
 ;;; Two calls in the clause whose rewritten quantifier formulas are the same,
 ;;; with no function for that formula: the first becomes the second.
 
+(defun zqr-same-conjuncts (xs ys)
+
+; Xs and ys are the same lists up to order.
+
+  (declare (xargs :mode :program))
+  (cond ((endp xs) (endp ys))
+        ((member-equal (car xs) ys)
+         (zqr-same-conjuncts (cdr xs) (remove1-equal (car xs) ys)))
+        (t nil)))
+
+(defun zqr-same-body (b1 b2)
+
+; Equal normalized bodies, up to the order of conjuncts (of a conjunction,
+; or of the hypothesis of an implication).
+
+  (declare (xargs :mode :program))
+  (or (equal b1 b2)
+      (case-match b1
+        (('if h1 p1 ''t)
+         (case-match b2
+           (('if h2 p2 ''t)
+            (and (equal p1 p2)
+                 (zqr-same-conjuncts (zqr-conjuncts h1) (zqr-conjuncts h2))))
+           (& nil)))
+        (('if & & ''nil)
+         (zqr-same-conjuncts (zqr-conjuncts b1) (zqr-conjuncts b2)))
+        (& nil))))
+
 (defun zqr-same-formula (f1 f2)
   (declare (xargs :mode :program))
   (and (eq (nth 0 f1) (nth 0 f2))
        (eql (len (nth 1 f1)) (len (nth 1 f2)))
-       (equal (nth 2 f1)
-              (zqr-normalize
-               (acl2::sublis-var (pairlis$ (nth 1 f2) (nth 1 f1))
-                                 (nth 2 f2))))))
+       (zqr-same-body (nth 2 f1)
+                      (zqr-normalize
+                       (acl2::sublis-var (pairlis$ (nth 1 f2) (nth 1 f1))
+                                         (nth 2 f2))))))
 
 (defun zqr-cross-pair (n1 n2)
 
@@ -1312,18 +1412,34 @@
 
 (defun zqr-or-case-uses (cases info call x-alist wrld)
 
-; For the cases (term point extras) of an or-split: the -suff/-necc theorem
-; of call at each point, and the extras; as (uses . witness-terms).
+; For the cases of an or-split (see zqr-or-case): for a :const case, the
+; -suff/-necc theorem of call at its point; for a :call case, its
+; definition, the theorem of call at sigma of the case's witness, and the
+; theorem of the case at tau of the witness of call; and the extras.  As
+; (uses . generalize-terms).
 
   (declare (xargs :mode :program))
   (if (endp cases)
       (cons nil nil)
     (let* ((c (car cases))
-           (ex (zqr-extra-uses (nth 2 c) x-alist nil wrld))
            (rest (zqr-or-case-uses (cdr cases) info call x-alist wrld)))
-      (cons (cons (zqr-instance info call (nth 1 c))
-                  (append (car ex) (car rest)))
-            (append (cdr ex) (cdr rest))))))
+      (if (eq (car c) :const)
+          (let ((ex (zqr-extra-uses (nth 3 c) x-alist nil wrld)))
+            (cons (cons (zqr-instance info call (nth 2 c))
+                        (append (car ex) (car rest)))
+                  (append (cdr ex) (cdr rest))))
+        (let* ((ci (nth 1 c))
+               (info-i (zqr-info (car ci) wrld))
+               (wi-alist (pairlis$ (nth 4 c) (zqr-witnesses info-i ci)))
+               (sig-wi (acl2::sublis-var-lst wi-alist (strip-cdrs (nth 2 c))))
+               (tau-w (acl2::sublis-var-lst x-alist (strip-cdrs (nth 3 c))))
+               (ex (zqr-extra-uses (nth 5 c) x-alist wi-alist wrld)))
+          (cons (list* (zqr-def info-i ci)
+                       (zqr-instance info call sig-wi)
+                       (zqr-instance info-i ci tau-w)
+                       (append (car ex) (car rest)))
+                (list* ci (cons (nth 5 info-i) (cdr ci))
+                       (append (cdr ex) (cdr rest)))))))))
 
 (defun zqr-justification (pair wrld)
 

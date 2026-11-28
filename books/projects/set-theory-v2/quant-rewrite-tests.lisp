@@ -299,6 +299,37 @@
   :hints ((quant-rewrite-laws))
   :rule-classes nil)
 
+; A case that stays quantified becomes a call of its function (here the
+; function of the right side's exists, found with its arguments in the other
+; order, so that the two calls are then made the same by a cross pair).
+(clear-quant-rewrite-globals)
+
+(thmz (equal (exists y (and (in y s) (or (equal y a) (in y b))))
+             (or (in a s)
+                 (exists y (and (in y s) (in y b)))))
+      :hints ((quant-rewrite-laws)))
+
+(logged (:quant-or))
+
+(thmz (equal (forall y (implies (and (in y s) (or (equal y a) (in y b)))
+                                (in x y)))
+             (and (implies (in a s) (in x a))
+                  (forall y (implies (and (in y s) (in y b)) (in x y)))))
+      :hints ((quant-rewrite-laws)))
+
+;;; Non-boolean bodies are left alone: the values of two exists calls are
+;;; those of their bodies at different witnesses, so they could not be proved
+;;; equal.  The theorem below is true but not proved.
+
+(clear-quant-rewrite-globals)
+
+(acl2::must-fail
+ (thmz (iff (exists x (and (in x a) (car x)))
+            (exists x (and (in x a) (car (cons (car x) x)))))
+       :hints ((quant-rewrite))))
+
+(assert-event (null (@ zqr-log)))
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Set-builders
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
