@@ -431,3 +431,54 @@
 (defthmz in-ran-restrict
   (equal (in y (ran-restrict f c))
          (exists x (and (in x c) (in (cons x y) f)))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;; Definition-time simplification
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+; (defunz-simplify name) proves name$simplified, the simplified membership
+; rule, with the hint.  For dom, ran, inverse and cartesian it gives the
+; theorems in-dom, in-ran, in-inverse and in-cartesian of base.lisp.
+
+(defunz-simplify dom)
+
+(defunz-simplify ran)
+(defunz-simplify inverse)
+(defunz-simplify cartesian)
+(defunz-simplify ran-restrict)
+
+; A set of this book: an image of a restriction, whose exists gets the
+; laws and miniscoping.
+(defunz firsts-in (r c)
+  (zimg p (restrict r c) (car p)))
+
+(defunz-simplify firsts-in)
+
+; The rules have the expected right sides.
+(defun simplified-rhs (name wrld)
+  (declare (xargs :mode :program))
+  (caddr (caddr (acl2::formula (packn (list name '$simplified)) nil wrld))))
+
+(assert-event
+ (equal (simplified-rhs 'inverse (w state))
+        '(if (consp x) (in (cons (cdr x) (car x)) r) 'nil)))
+
+(assert-event
+ (equal (simplified-rhs 'cartesian (w state))
+        '(if (consp x) (if (in (car x) a) (in (cdr x) b) 'nil) 'nil)))
+
+; Dom's rule and firsts-in's rule have the same exists,
+; (exists y (in (cons x y) r)), as a call of one function.
+(assert-event
+ (eq (car (simplified-rhs 'dom (w state)))
+     (car (caddr (simplified-rhs 'firsts-in (w state))))))
+
+; Membership in pred and restrict is their condition, already: no rule.
+(acl2::must-fail (defunz-simplify pred))
+(acl2::must-fail (defunz-simplify restrict))
+
+; The rule and dom$replacement rewrite the same terms; the rule, newer, is
+; tried first, and the theorem below needs no hint.  (No loop: the right
+; side of the rule does not mention dom.)
+(thmz (implies (in x (dom r))
+               (exists y (in (cons x y) r))))

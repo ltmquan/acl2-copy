@@ -229,10 +229,12 @@
 ;;; form that translate gives them (for example, implies and and become
 ;;; nested ifs), so bodies are compared in a normal form: (implies a b),
 ;;; (not a) and (or a b) become ifs, (if a 't 'nil) becomes a,
-;;; conjunctions are associated to the right and their conjuncts sorted (by
-;;; shape, see zqr-shape), and nested implications become one with a
-;;; conjunction.  This is a heuristic for finding a candidate only, as the
-;;; equality is proved later.
+;;; (or (not h) c) becomes (implies h c), (if a 'nil c) becomes (and (not
+;;; a) c), (equal x (if (consp x) x '(nil))) becomes (consp x), conjunctions
+;;; are associated to the right and their conjuncts sorted (by shape, see
+;;; zqr-shape), and nested implications become one with a conjunction.
+;;; This is a heuristic for finding a candidate only, as the equality is
+;;; proved later.
 
 (defun zqr-conjuncts (term)
   (declare (xargs :mode :program))
@@ -294,7 +296,21 @@
             (b (zqr-normalize (caddr term)))
             (c (zqr-normalize (cadddr term)))
             (b (if (equal b a) acl2::*t* b)))
-       (cond ((and (equal b acl2::*t*) (equal c acl2::*nil*)) a)
+       (cond ((and (consp a)
+                   (eq (car a) 'if)
+                   (equal (caddr a) acl2::*nil*)
+                   (equal (cadddr a) acl2::*t*)
+                   (equal b acl2::*t*))
+              ; (or (not h) c), that is (if (not h) 't c), is (implies h c).
+              (zqr-normalize (list 'if (cadr a) c b)))
+             ((and (equal b acl2::*nil*)
+                   (not (equal c acl2::*t*))
+                   (not (equal c acl2::*nil*)))
+              ; (if a 'nil c) is (and (not a) c).
+              (zqr-conjoin (zqr-sort-by-shape
+                            (cons (list 'if a acl2::*nil* acl2::*t*)
+                                  (zqr-conjuncts c)))))
+             ((and (equal b acl2::*t*) (equal c acl2::*nil*)) a)
              ((equal c acl2::*nil*)
               (zqr-conjoin (zqr-sort-by-shape
                             (append (zqr-conjuncts a) (zqr-conjuncts b)))))
@@ -310,6 +326,11 @@
                     (caddr b)
                     acl2::*t*))
              (t (list 'if a b c)))))
+    ((and (eq (car term) 'equal)
+          (equal (caddr term)
+                 `(if (consp ,(cadr term)) ,(cadr term) '(nil))))
+     ; The rewriter's form of (equal x (cons (car x) (cdr x))).
+     `(consp ,(cadr term)))
     (t (cons (car term) (zqr-normalize-lst (cdr term))))))
  (defun zqr-normalize-lst (terms)
    (declare (xargs :mode :program))
@@ -383,22 +404,41 @@
       (('implies h &) (zqr-conjuncts h))
       (& nil))))
 
+(defun zqr-cons-path (x tree term)
+
+; If x occurs in the cons tree tree (as a leaf reached through conses), the
+; car/cdr path of term to it: from (equal term tree), x is that path.
+
+  (declare (xargs :mode :program))
+  (cond ((eq tree x) term)
+        ((and (consp tree) (eq (car tree) 'cons))
+         (or (zqr-cons-path x (cadr tree) `(car ,term))
+             (zqr-cons-path x (caddr tree) `(cdr ,term))))
+        (t nil)))
+
 (defun zqr-point-1 (x conjuncts)
 
 ; A term t with (equal x t) or (equal t x) among conjuncts, x not in t.  T
 ; may mention the other bound variables: x := t is still the one-point rule
-; for x, and the others stay bound.
+; for x, and the others stay bound.  More generally, x may be a leaf of a
+; cons tree equated to a term u that does not mention x: then t is the
+; car/cdr path of u to x.  And (not x) gives t = nil.
 
   (declare (xargs :mode :program))
   (if (endp conjuncts)
       nil
     (let ((c (car conjuncts)))
-      (case-match c
-        (('equal a b)
-         (cond ((and (eq a x) (not (acl2::occur x b))) b)
-               ((and (eq b x) (not (acl2::occur x a))) a)
-               (t (zqr-point-1 x (cdr conjuncts)))))
-        (& (zqr-point-1 x (cdr conjuncts)))))))
+      (or (case-match c
+            (('equal a b)
+             (cond ((and (eq a x) (not (acl2::occur x b))) b)
+                   ((and (eq b x) (not (acl2::occur x a))) a)
+                   ((not (acl2::occur x b)) (zqr-cons-path x a b))
+                   ((not (acl2::occur x a)) (zqr-cons-path x b a))
+                   (t nil)))
+            ; (not x), normalized: x is nil.
+            (('if !x ''nil ''t) acl2::*nil*)
+            (& nil))
+          (zqr-point-1 x (cdr conjuncts))))))
 
 (defun zqr-one-point (xs conjuncts)
 
@@ -869,11 +909,50 @@
                              (zqr-map-extras extras-i tau0 nil))))
         (list :call (nth 0 ch) sigma tau bound-i extras)))))
 
-(defun zqr-or-split-term (kind cases)
+(defun zqr-free-conjuncts (conjuncts bound free)
+
+; The conjuncts that do (free non-nil) or do not mention none of bound.
+
   (declare (xargs :mode :program))
-  (if (eq kind 'exists)
-      (zqr-disjoin (strip-cadrs cases))
-    (zqr-conjoin (strip-cadrs cases))))
+  (cond ((endp conjuncts) nil)
+        ((eq (not (intersectp-eq bound (acl2::all-vars (car conjuncts))))
+             (not (not free)))
+         (cons (car conjuncts)
+               (zqr-free-conjuncts (cdr conjuncts) bound free)))
+        (t (zqr-free-conjuncts (cdr conjuncts) bound free))))
+
+(defun zqr-mini-split (kind bound tbody)
+
+; Miniscoping (a law, used when nothing else gives a replacement): the
+; conjuncts of an exists body, or of the hypothesis of a forall body, that
+; do not mention the bound variables come out:
+;   (exists X (and p q))           <->  (and p (exists X q)),
+;   (forall X (implies (and p h) c)) <-> (implies p (forall X (implies h c))).
+; Returns (p . body) with p the conjunction that comes out and body the rest,
+; or nil.
+
+  (declare (xargs :mode :program))
+  (let* ((conjuncts (zqr-guard-conjuncts kind tbody))
+         (out (zqr-free-conjuncts conjuncts bound t))
+         (in (zqr-free-conjuncts conjuncts bound nil)))
+    (and out
+         in
+         (cons (zqr-conjoin out)
+               (if (eq kind 'exists)
+                   (zqr-conjoin in)
+                 `(if ,(zqr-conjoin in) ,(caddr tbody) 't))))))
+
+(defun zqr-split-term (kind mini cases)
+
+; The replacement for a split: for miniscoping (mini is (p . body)), p with
+; the one case; else the or (exists) or and (forall) of the cases.
+
+  (declare (xargs :mode :program))
+  (cond (mini (if (eq kind 'exists)
+                  `(if ,(car mini) ,(cadr (car cases)) 'nil)
+                `(if ,(car mini) ,(cadr (car cases)) 't)))
+        ((eq kind 'exists) (zqr-disjoin (strip-cadrs cases)))
+        (t (zqr-conjoin (strip-cadrs cases)))))
 
 ;;; The planner.  For a call of a binder, plan-call rewrites what the binder
 ;;; binds over and returns the call to replace it with.  Inner binder calls
@@ -1046,20 +1125,25 @@
           ((and ch (not (eq ch :same)))
            (value (list* (car ch) :quant (cdr ch))))
           (t
-           ; No better function (or only call itself): try splitting over a
-           ; disjunction.
-           (er-let* ((cases (if laws
+           ; No better function (or only call itself): try miniscoping, else
+           ; splitting over a disjunction.
+           (er-let* ((mini (value (and laws
+                                       (zqr-mini-split kind (nth 0 last)
+                                                       (nth 1 last)))))
+                     (cases (if laws
                                 (zqr-plan-or-cases
-                                 (zqr-or-split-bodies kind (nth 1 last))
+                                 (if mini
+                                     (list (cdr mini))
+                                   (zqr-or-split-bodies kind (nth 1 last)))
                                  last kind laws hyps record
                                  (union-eq (nth 0 last) avoid) depth names ctx
                                  wrld state)
                               (value nil))))
              (if (and cases
                       (not (member-eq nil cases))
-                      (zqr-boolean-p (zqr-or-split-term kind cases)
+                      (zqr-boolean-p (zqr-split-term kind mini cases)
                                      (acl2::ens state) wrld))
-                 (value (list (zqr-or-split-term kind cases)
+                 (value (list (zqr-split-term kind mini cases)
                               :quant-or cases fresh))
                (if (eq ch :same)
                    ; Unchanged.  For zqr-cross only (it is not reported): two
@@ -1569,9 +1653,14 @@
 ;
 ; Termination: depth bounds the nesting of justification goals, and rounds
 ; the number of replacements along a branch of goals at one depth (each
-; justification goal starts again with *zqr-rounds*).  Seen has the calls
-; already replaced and their replacements, which are not planned again in
-; the branch.  Only the goals at the top depth report formulas with no
+; justification goal starts again with *zqr-rounds*).  Seen has the
+; replacements made in the branch, which are not planned again (so a call
+; cannot come back by a cycle of replacements), and in a justification goal
+; also the call being justified, which the goal still contains (in its copy of
+; the original clause).  A replaced call that ACL2 brings back in the top
+; goal (for example by expanding a definition) is planned again; in a
+; justification goal, replaced calls are in seen too (planning them again
+; there costs time and was not needed).  Only the goals at the top depth report formulas with no
 ; function: those of justification goals mention witness variables (zqw0,
 ; ...) and are of no use to define.
 
@@ -1593,7 +1682,13 @@
     (mv-let (kw gen)
       (zqr-justification (zqr-find-pending (car clause) pending) world)
       (value `(:computed-hint-replacement
-               ((zqr-computed '(:beta . ,gen) ',laws nil ',seen ',(1- depth)
+               ((zqr-computed '(:beta . ,gen) ',laws nil
+                              ',(list* (nth 0 (zqr-find-pending (car clause)
+                                                                pending))
+                                       (nth 1 (zqr-find-pending (car clause)
+                                                                pending))
+                                       seen)
+                              ',(1- depth)
                               *zqr-rounds* clause stable-under-simplificationp
                               world ctx state))
                ,@kw))))
@@ -1619,8 +1714,9 @@
             (pairs
              `(:computed-hint-replacement
                ((zqr-computed :main ',laws ',pairs
-                              ',(append (strip-cars pairs)
-                                        (strip-cadrs pairs)
+                              ',(append (strip-cadrs pairs)
+                                        (and (< depth *zqr-depth*)
+                                             (strip-cars pairs))
                                         seen)
                               ',depth ',(1- rounds) clause
                               stable-under-simplificationp world ctx state))
@@ -1722,3 +1818,104 @@
 
 (defmacro with-quant-functions (event &key (rounds '3))
   `(make-event (zqr-prepass ',event ,rounds state)))
+
+;;; Definition-time simplification.  (defunz-simplify name), after name is
+;;; defined (as a zsub or zimg, or any function of sets, with defunz),
+;;; proves the simplified membership rule
+;;;
+;;;   name$simplified:  (equal (in x (name . formals)) m)
+;;;
+;;; where m is what the hint makes of membership: (in x (name . formals))
+;;; rewritten in the current theory (with name$replacement or
+;;; name$comprehension, or the definition of name), with its quantifiers and
+;;; set-builders planned with the laws.  (A rule for a function that is not a
+;;; set-builder is used only where its definition is not opened, for example
+;;; when it is disabled.)  The rule is proved with (quant-rewrite-laws), so
+;;; nothing more is trusted.  For dom, m is (exists y (in (cons x y) r)): the
+;;; theorem in-dom of base.lisp, for free.
+;;;
+;;;   - If m has a quantifier with no function, it is defined first with
+;;;     defquants, and the planning is done again.
+;;;   - If membership does not simplify (m is the exists of the image, or the
+;;;     condition of the zsub, as they are), there is no rule, and an error
+;;;     says so.
+;;;   - The rule rewrites the same terms as name$replacement or
+;;;     name$comprehension, and is tried first, being newer.  Both stay: the
+;;;     older one is used when the new one is disabled.  There is no loop
+;;;     between them, since m does not mention name.
+;;;   - Matching in later elaborations is not affected: it uses zq-table and
+;;;     zfc-table, which the rule does not change.  The formula of m is
+;;;     elaborated (as any theorem's is) into the functions that the planner
+;;;     found, by exact matching.
+
+(defun zqr-membership-plan (name ctx state)
+
+; Returns (mv erp (x m-or-nil missing) state): the variable, the simplified
+; membership (in x (name . formals)), translated, or nil if it is no simpler
+; than what name$comprehension or name$replacement give, and the formulas
+; with no function.  Name may be any function: membership is rewritten in the
+; current theory (which opens a non-recursive definition) and its inner
+; quantifiers and set-builders are planned.
+
+  (declare (xargs :mode :program :stobjs state))
+  (let* ((wrld (w state))
+         (formals (acl2::formals name wrld)))
+    (if (not (acl2::function-symbolp name wrld))
+        (er soft ctx "~x0 is not a function." name)
+      (let* ((sinfo (zqr-set-info name wrld))
+             (call (cons name formals))
+             (x (zq-fresh-var 'x formals 0))
+             (props (cons 'zfc (set-difference-eq
+                                (zq-theorem-props call wrld) '(zfc))))
+             (hyps (pairlis$ props (make-list (len props))))
+             (names (zqr-binder-names wrld))
+             (plain (cond ((null sinfo) nil)
+                          ((eq (car sinfo) :zimg)
+                           (list* (zimg-exists-name name) x formals))
+                          (t (let ((alist (acons (nth 2 sinfo) x
+                                                 (pairlis$ formals formals))))
+                               `(if (in ,x ,(acl2::sublis-var alist
+                                                              (nth 3 sinfo)))
+                                    ,(acl2::sublis-var alist (nth 4 sinfo))
+                                  'nil)))))
+             (state (f-put-global 'zqr-missing nil state)))
+        (er-let* ((m (zqr-simplify-body `(in ,x ,call) hyps *zqr-laws* t
+                                        (cons x formals) *zqr-depth* names
+                                        ctx wrld state)))
+          (value (list x
+                       (and (not (equal m (zqr-normalize `(in ,x ,call))))
+                            (not (equal m (zqr-normalize plain)))
+                            m)
+                       (f-get-global 'zqr-missing state))))))))
+
+(defun zqr-simplify-set-event (name rule-name retry state)
+  (declare (xargs :mode :program :stobjs state))
+  (let ((ctx 'defunz-simplify))
+    (er-let* ((p (zqr-membership-plan name ctx state)))
+      (let ((x (nth 0 p))
+            (m (nth 1 p))
+            (missing (nth 2 p))
+            (rule-name (or rule-name (packn (list name '$simplified))))
+            (wrld (w state)))
+        (cond
+         ((and missing retry)
+          (value `(progn (defquants ,@missing)
+                         (make-event
+                          (zqr-simplify-set-event ',name ',rule-name nil
+                                                  state)))))
+         ((null m)
+          (er soft ctx
+              "The membership of ~x0 does not simplify~@1."
+              name
+              (if missing
+                  (msg " (no function for ~x0)" missing)
+                "")))
+         (t
+          (value
+           `(defthmz ,rule-name
+              (equal (in ,x (,name ,@(acl2::formals name wrld)))
+                     ,(zqr-untranslate m wrld))
+              :hints ((quant-rewrite-laws))))))))))
+
+(defmacro defunz-simplify (name &key rule-name)
+  `(make-event (zqr-simplify-set-event ',name ',rule-name t state)))
