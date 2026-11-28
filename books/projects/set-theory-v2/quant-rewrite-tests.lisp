@@ -7,6 +7,12 @@
 (include-book "quant-rewrite")
 (include-book "std/testing/must-fail" :dir :system)
 
+; Base.lisp proves some of the theorems below (in-dom, in-cartesian, ...) by
+; other means.  They are disabled here, so that the tests use the hint.
+(in-theory (disable in-dom in-ran in-dom-implies-in-cons in-cons-implies-in-dom
+                    in-ran-implies-in-cons in-cons-implies-in-ran
+                    in-cartesian in-union2 in-inter in-inter2 in-inverse))
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Tests
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -96,13 +102,13 @@
 ; With the laws: pair splitting (p := (cons a b), from (consp p)) and then the
 ; one-point rule (a := x, from (equal x a)) turn the exists of dom into
 ; (exists y (in (cons x y) r)), and the theorem is proved outright.
-(defthmz in-dom
+(defthmz in-dom-by-laws
   (equal (in x (dom r))
          (exists y (in (cons x y) r)))
   :hints ((quant-rewrite-laws)))
 
 ; The same for ran, with the one-point rule on the second component.
-(defthmz in-ran
+(defthmz in-ran-by-laws
   (equal (in y (ran r))
          (exists x (in (cons x y) r)))
   :hints ((quant-rewrite-laws)))
@@ -343,3 +349,16 @@
               (in (cdr x) b)))
   :hints ((quant-rewrite-laws))
   :rule-classes nil)
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;; As a default hint
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+; With the hint as a default hint, no hints are needed.  Ran-restrict is
+; (ran (restrict f c)); the exists of ran becomes, after
+; restrict$comprehension rewrites inside it (and the laws), the right side.
+(add-default-hints '((quant-rewrite-laws)))
+
+(defthmz in-ran-restrict
+  (equal (in y (ran-restrict f c))
+         (exists x (and (in x c) (in (cons x y) f)))))
