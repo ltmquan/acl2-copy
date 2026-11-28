@@ -1028,7 +1028,7 @@
   :hints ((witness a b)))
 
 (defunz diff (x y)
-  (zsub z x (not (in x y))))
+  (zsub z x (not (in z y))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Relation & Function
@@ -1042,28 +1042,80 @@
          (and (consp x)
               (in (car x) a)
               (in (cdr x) b)))
-  :hints ((witness (zimg y b (cons (car x) y)))))
+  :hints ((witness (zimg y b (cons (car x) y)) (cdr x))))
 
 (defunz relationp (r)
   (forall p
     (implies (in p r)
              (consp p))))
 
+(defthmdz in-relationp
+  (implies (and (relationp r) (in x r))
+           (consp x))
+  :hints ((witness x))
+  :rule-classes :forward-chaining)
+
 (defunz dom (r)
   (zimg p (zsub q r (consp q)) (car p)))
+
+(defthmz in-dom-implies-in-cons-lemma
+  (implies (and (consp p) (in p r))
+           (exists y (in (cons (car p) y) r)))
+  :hints ((witness (cdr p))))
+
+(defthmz in-dom-implies-in-cons
+  (implies (in x (dom r))
+           (exists y (in (cons x y) r))))
+
+(defthmz in-cons-implies-in-dom
+  (implies (in (cons x y) r)
+           (in x (dom r)))
+  :hints ((witness (cons x y))))
+
+(defthmz in-dom
+  (equal (in x (dom r))
+         (exists y (in (cons x y) r)))
+  :hints (("Goal" :in-theory (disable dom$replacement)
+                  :cases ((in x (dom r))))))
 
 (defunz ran (r)
   (zimg p (zsub q r (consp q)) (cdr p)))
 
+(defthmz in-ran-implies-in-cons-lemma
+  (implies (and (consp p) (in p r))
+           (exists x (in (cons x (cdr p)) r)))
+  :hints ((witness (car p))))
+
+(defthmz in-ran-implies-in-cons
+  (implies (in y (ran r))
+           (exists x (in (cons x y) r))))
+
+(defthmz in-cons-implies-in-ran
+  (implies (in (cons x y) r)
+           (in y (ran r)))
+  :hints ((witness (cons x y))))
+
+(defthmz in-ran
+  (equal (in y (ran r))
+         (exists x (in (cons x y) r)))
+  :hints (("Goal" :in-theory (disable ran$replacement)
+                  :cases ((in y (ran r))))))
+
 (defunz inverse (r)
   (zimg p (zsub q r (consp q)) (cons (cdr p) (car p))))
+
+(defthmz in-inverse
+  (equal (in x (inverse r))
+         (and (consp x)
+              (in (cons (cdr x) (car x)) r)))
+  :hints ((witness (cons (cdr x) (car x)))))
 
 (defunz funp (f)
   (and (relationp f)
        (forall (x y z)
          (implies (and (in (cons x y) f)
                        (in (cons x z) f))
-                  (equal x z)))))
+                  (equal y z)))))
 
 (defun maps (f a b)
   (and (funp f)
