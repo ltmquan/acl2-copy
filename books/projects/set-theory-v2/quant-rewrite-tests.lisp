@@ -7,6 +7,26 @@
 (include-book "quant-rewrite")
 (include-book "std/testing/must-fail" :dir :system)
 
+; The hint records what it does in the state global zqr-log (the kind of
+; each replacement and the laws used), and the formulas with no function in
+; zqr-missing.  Some tests check them.  (The checks are skipped when the
+; book is included, as proofs are.)
+
+(defmacro clear-quant-rewrite-globals ()
+  `(make-event (er-progn (assign zqr-log nil)
+                         (assign zqr-missing nil)
+                         (assign zqr-missing-props nil)
+                         (value '(value-triple :cleared)))))
+
+(defmacro logged (entry)
+  `(assert-event (member-equal ',entry (@ zqr-log))))
+
+(defun some-laws-used (law log)
+  (and (consp log)
+       (or (and (eq (car (car log)) :quant)
+                (member-eq law (cadr (car log))))
+           (some-laws-used law (cdr log)))))
+
 ; Base.lisp proves some of the theorems below (in-dom, in-cartesian, ...) by
 ; other means.  They are disabled here, so that the tests use the hint.
 (in-theory (disable in-dom in-ran in-dom-implies-in-cons in-cons-implies-in-dom
@@ -48,42 +68,55 @@
 
 ; Two calls whose bodies rewrite to the same formula, which has no function:
 ; one call becomes the other.
+(clear-quant-rewrite-globals)
+
 (thmz (equal (exists p (and (in p (zsub q r (consp q))) (in (car p) a)))
              (exists p (and (in p (zsub q r (consp q)))
                             (in p (zsub q r (consp q)))
                             (in (car p) a))))
       :hints ((quant-rewrite)))
 
+(logged (:quant (:cross)))
+
 ;;; In-dom
 
 ; Pointwise only: the exists of dom is rewritten to
 ;   (exists p (and (in p r) (consp p) (equal x (car p)))),
-; which has no function yet, so the hint reports it (with a defquants event to
-; define it) and the proof fails.
-(acl2::must-fail
- (defthmz in-dom-pointwise
-   (equal (in x (dom r))
-          (exists y (in (cons x y) r)))
-   :hints ((quant-rewrite))))
-
-; Once the function exists, the pointwise rewrite gives the checkpoint
+; whose function exists (from the first test above), giving the checkpoint
 ;   (equal (exists p1 (and (in p1 r) (consp p1) (equal x (car p1))))
 ;          (exists y1 (in (cons x y1) r))),
-; (see the output of the second failure below), which coi's hints do not
-; prove, as the quantifiers are under equal.
-(defquants (exists p (and (in p r) (consp p) (equal x (car p)))))
+; which the rewriter alone does not prove (the laws do, see in-dom-by-laws).
+(clear-quant-rewrite-globals)
 
 (acl2::must-fail
  (defthmz in-dom-pointwise
    (equal (in x (dom r))
           (exists y (in (cons x y) r)))
    :hints ((quant-rewrite))))
+
+(assert-event (and (equal (@ zqr-log) '((:quant nil)))
+                   (null (@ zqr-missing))))
+
+; The same for ran: its rewritten exists,
+;   (exists p (and (in p r) (consp p) (equal y (cdr p)))),
+; has no function yet, so the hint reports it (with a defquants event to
+; define it), replaces nothing, and the proof fails.
+(clear-quant-rewrite-globals)
+
+(acl2::must-fail
+ (defthmz in-ran-pointwise
+   (equal (in y (ran r))
+          (exists x (in (cons x y) r)))
+   :hints ((quant-rewrite))))
+
+(assert-event (and (null (@ zqr-log))
+                   (equal (len (@ zqr-missing)) 1)
+                   (eq (car (car (@ zqr-missing))) 'exists)))
 
 ; With-quant-functions runs the pre-pass: the formula reported by the first
 ; attempt gets a function (zq$n), and then the event is run.  Here the
 ; rewritten goal, an equality of booleans, is split into two implications,
-; which coi's hints prove.  (The formula is ran's analogue of the one above,
-; which has no function yet.)
+; which coi's hints prove.
 
 (defthmd equal-booleans-as-implies
   (implies (and (booleanp a) (booleanp b))
@@ -95,7 +128,8 @@
    (equal (in y (ran r))
           (exists x (in (cons x y) r)))
    :hints ((quant-rewrite)
-           ("Subgoal 2" :in-theory (enable equal-booleans-as-implies))
+           (and stable-under-simplificationp
+                '(:in-theory (enable equal-booleans-as-implies)))
            (quant::skosimp)
            (quant::inst?))))
 
@@ -234,6 +268,8 @@
 
 ;;; Merging an inner quantifier of the same kind into the outer one (a law).
 
+(clear-quant-rewrite-globals)
+
 (thmz (equal (forall x (implies (in x a)
                                 (forall y (implies (in y b)
                                                    (in (cons x y) c)))))
@@ -244,6 +280,8 @@
 (thmz (equal (exists x (and (in x a) (exists y (in (cons x y) r))))
              (exists (x y) (and (in x a) (in (cons x y) r))))
       :hints ((quant-rewrite-laws)))
+
+(assert-event (some-laws-used :merge (@ zqr-log)))
 
 ;;; Splitting over a disjunction (a law), when each case becomes
 ;;; quantifier-free: the exists of in-union with (in y (pair a b)), that is
