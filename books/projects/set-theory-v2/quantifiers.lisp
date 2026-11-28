@@ -438,20 +438,11 @@
         (zq-fresh-var v avoid (1+ n))
       v2)))
 
-(defun zq-display-var (v avoid n)
-  (declare (xargs :mode :program))
-  (let ((v2 (if (eql n 0)
-                (packn-pos (list v '$) v)
-              (packn-pos (list v '$ n) v))))
-    (if (member-eq v2 avoid)
-        (zq-display-var v avoid (1+ n))
-      v2)))
-
 (defun zq-display-vars (vars avoid)
   (declare (xargs :mode :program))
   (if (endp vars)
       nil
-    (let ((v (zq-display-var (car vars) avoid 0)))
+    (let ((v (acl2::genvar (car vars) (symbol-name (car vars)) 1 avoid)))
       (acons (car vars) v (zq-display-vars (cdr vars) (cons v avoid))))))
 
 (defun zq-fresh-vars (vars avoid)

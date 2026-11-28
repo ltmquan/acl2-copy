@@ -871,7 +871,7 @@
                           (let ((,x 0))
                             (declare (ignorable ,x))
                             ,term))))
-           (defthmd ,name$replacement
+           (defthm ,name$replacement
              (implies (force (,name$prop))
                       (equal (in ,y (,name . ,args))
                              (,(zimg-exists-name name) ,y . ,args))))

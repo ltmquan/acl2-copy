@@ -90,7 +90,7 @@
  (let* ((wrld (w state))
         (name (zs-lookup (zs-key :zsub '(a b c) 'x '(pair a b) '(in x c)) nil wrld)))
    (equal (zq-untranslate-preprocess (list name 'p 'q 'x) wrld)
-          '(zsub x$ (pair p q) (in x$ x)))))
+          '(zsub x1 (pair p q) (in x1 x)))))
 
 ;;; Errors and the table guard
 

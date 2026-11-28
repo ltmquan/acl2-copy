@@ -70,7 +70,7 @@
  (let* ((wrld (w state))
         (name (zs-lookup (zs-key :zimg '(a c) 'w 'a '(pair w c)) nil wrld)))
    (equal (zq-untranslate-preprocess (list name 'p 'w) wrld)
-          '(zimg acl2::w$ p (pair acl2::w$ w)))))
+          '(zimg acl2::w1 p (pair acl2::w1 w)))))
 
 ;;; Errors and the table guard
 
@@ -89,5 +89,5 @@
            (list 'if (list 'in 'w 'a) (list 'in 'w (list name 'a 'c)) ''nil)
            wrld)
           (list 'if '(in w a)
-                '(in w (zimg acl2::w$ a (pair acl2::w$ c)))
+                '(in w (zimg acl2::w1 a (pair acl2::w1 c)))
                 ''nil))))
