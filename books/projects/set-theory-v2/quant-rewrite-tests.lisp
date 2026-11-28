@@ -210,6 +210,22 @@
              (forall x (implies (in x a) (exists y (in (cons x y) r)))))
       :hints ((quant-rewrite-laws)))
 
+; Five levels, the innermost exists at the bottom.  (The inner calls in each
+; justification goal are replaced before ACL2 splits it into cases.)
+(thmz (equal (forall x1 (implies (in x1 a)
+               (forall x2 (implies (in x2 x1)
+                 (forall x3 (implies (in x3 x2)
+                   (forall x4 (implies (in x4 x3)
+                     (exists p (and (in p (zsub q x4 (consp q)))
+                                    (equal x1 (car p))))))))))))
+             (forall x1 (implies (in x1 a)
+               (forall x2 (implies (in x2 x1)
+                 (forall x3 (implies (in x3 x2)
+                   (forall x4 (implies (in x4 x3)
+                     (exists p (and (in p x4) (consp p)
+                                    (equal x1 (car p)))))))))))))
+      :hints ((quant-rewrite)))
+
 ;;; Merging an inner quantifier of the same kind into the outer one (a law).
 
 (thmz (equal (forall x (implies (in x a)
@@ -272,6 +288,29 @@
              (forall y (implies (subset y (zsub q r (in q b)))
                                 (in y c))))
       :hints ((quant-rewrite)))
+
+; Two zsubs that both become restrict (base.lisp), which the theorem does
+; not mention: the replacement needs (restrict$prop), which the goal does not
+; have, so the hint reports it and the proof fails.  With-quant-functions adds
+; it to the :props of the theorem.
+(acl2::must-fail
+ (defthmz two-restricts
+   (equal (zsub x (zsub q r (consp q)) (in (car x) a))
+          (zsub x (zsub q r (in (car q) a)) (consp x)))
+   :hints ((quant-rewrite))
+   :rule-classes nil))
+
+(with-quant-functions
+ (defthmz two-restricts
+   (equal (zsub x (zsub q r (consp q)) (in (car x) a))
+          (zsub x (zsub q r (in (car q) a)) (consp x)))
+   :hints ((quant-rewrite))
+   :rule-classes nil))
+
+(assert-event
+ (member-equal '(force (restrict$prop))
+               (acl2::flatten-ands-in-lit
+                (cadr (acl2::formula 'two-restricts nil (w state))))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; With other hints

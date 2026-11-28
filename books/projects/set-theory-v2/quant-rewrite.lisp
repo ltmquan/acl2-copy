@@ -68,6 +68,8 @@
 (include-book "base")
 (include-book "clause-processors/equality" :dir :system)
 (include-book "clause-processors/generalize" :dir :system)
+(include-book "clause-processors/join-thms" :dir :system)
+(include-book "centaur/misc/beta-reduce-full" :dir :system)
 (include-book "tools/rewrite-dollar" :dir :system)
 (include-book "tools/prove-dollar" :dir :system)
 
@@ -93,6 +95,49 @@
       (table acl2::user-defined-functions-table
              'acl2::untranslate-preprocess
              'zqr-untranslate-preprocess))))
+
+;;; A verified clause processor for beta-reduction (with beta-reduce-full of
+;;; centaur/misc/beta-reduce-full).  A justification goal gets the
+;;; definitions of the calls as lets; after beta-reduction their inner calls
+;;; appear at the witnesses, where they can be replaced before ACL2 splits the
+;;; goal into cases.
+
+(defevaluator zqr-ev zqr-ev-lst ((if a b c)) :namedp t)
+
+(acl2::def-join-thms zqr-ev)
+
+(defthm zqr-ev-of-beta-reduce-full
+  (implies (pseudo-termp x)
+           (equal (zqr-ev (acl2::beta-reduce-full x) a)
+                  (zqr-ev x a)))
+  :hints (("Goal" :use ((:instance
+                         (:functional-instance
+                          acl2::beta-reduce-full-correct
+                          (acl2::beta-eval zqr-ev)
+                          (acl2::beta-eval-list zqr-ev-lst))
+                         (acl2::x x)
+                         (acl2::a a))))
+          (and stable-under-simplificationp
+               '(:in-theory (enable zqr-ev-of-fncall-args
+                                    zqr-ev-of-nonsymbol-atom
+                                    zqr-ev-of-bad-fncall)))))
+
+(defthm zqr-ev-disjoin-of-beta-reduce-full-list
+  (implies (pseudo-term-listp x)
+           (iff (zqr-ev (acl2::disjoin (acl2::beta-reduce-full-list x)) a)
+                (zqr-ev (acl2::disjoin x) a)))
+  :hints (("Goal" :induct (len x))))
+
+(defun zqr-beta-cp (clause)
+  (declare (xargs :guard (pseudo-term-listp clause)))
+  (list (acl2::beta-reduce-full-list clause)))
+
+(defthm zqr-beta-cp-correct
+  (implies (and (pseudo-term-listp clause)
+                (alistp a)
+                (zqr-ev (acl2::conjoin-clauses (zqr-beta-cp clause)) a))
+           (zqr-ev (acl2::disjoin clause) a))
+  :rule-classes :clause-processor)
 
 ;;; Information about a quantified function, from zq-table.
 
@@ -143,9 +188,10 @@
 ;;; form that translate gives them (for example, implies and and become
 ;;; nested ifs), so bodies are compared in a normal form: (implies a b),
 ;;; (not a) and (or a b) become ifs, (if a 't 'nil) becomes a,
-;;; conjunctions are associated to the right, and nested implications become
-;;; one with a conjunction.  This is a heuristic for finding a candidate only,
-;;; as the equality is proved later.
+;;; conjunctions are associated to the right and their conjuncts sorted (by
+;;; shape, see zqr-shape), and nested implications become one with a
+;;; conjunction.  This is a heuristic for finding a candidate only, as the
+;;; equality is proved later.
 
 (defun zqr-conjuncts (term)
   (declare (xargs :mode :program))
@@ -158,6 +204,38 @@
   (cond ((endp terms) acl2::*t*)
         ((endp (cdr terms)) (car terms))
         (t `(if ,(car terms) ,(zqr-conjoin (cdr terms)) 'nil))))
+
+(mutual-recursion
+ (defun zqr-shape (term)
+
+; Term with its variables replaced by v: conjuncts are sorted by shape, so
+; that the order of conjuncts does not matter for matching, whatever the
+; names of the variables.
+
+   (declare (xargs :mode :program))
+   (cond ((acl2::variablep term) 'v)
+         ((acl2::fquotep term) term)
+         (t (cons (car term) (zqr-shape-lst (cdr term))))))
+ (defun zqr-shape-lst (terms)
+   (declare (xargs :mode :program))
+   (if (endp terms)
+       nil
+     (cons (zqr-shape (car terms)) (zqr-shape-lst (cdr terms))))))
+
+(defun zqr-insert-by-shape (x xs)
+  (declare (xargs :mode :program))
+  (cond ((endp xs) (list x))
+        ((lexorder (zqr-shape x) (zqr-shape (car xs))) (cons x xs))
+        (t (cons (car xs) (zqr-insert-by-shape x (cdr xs))))))
+
+(defun zqr-sort-by-shape (xs)
+
+; A stable insertion sort.
+
+  (declare (xargs :mode :program))
+  (if (endp xs)
+      nil
+    (zqr-insert-by-shape (car xs) (zqr-sort-by-shape (cdr xs)))))
 
 (mutual-recursion
  (defun zqr-normalize (term)
@@ -177,15 +255,17 @@
             (b (if (equal b a) acl2::*t* b)))
        (cond ((and (equal b acl2::*t*) (equal c acl2::*nil*)) a)
              ((equal c acl2::*nil*)
-              (zqr-conjoin (append (zqr-conjuncts a) (zqr-conjuncts b))))
+              (zqr-conjoin (zqr-sort-by-shape
+                            (append (zqr-conjuncts a) (zqr-conjuncts b)))))
              ; (implies a (implies b2 p)) is (implies (and a b2) p).
              ((and (equal c acl2::*t*)
                    (consp b)
                    (eq (car b) 'if)
                    (equal (cadddr b) acl2::*t*))
               (list 'if
-                    (zqr-conjoin (append (zqr-conjuncts a)
-                                         (zqr-conjuncts (cadr b))))
+                    (zqr-conjoin (zqr-sort-by-shape
+                                  (append (zqr-conjuncts a)
+                                          (zqr-conjuncts (cadr b)))))
                     (caddr b)
                     acl2::*t*))
              (t (list 'if a b c)))))
@@ -713,12 +793,15 @@
 
 (defun zqr-rewrite-body (tbody hyps ctx state)
   (declare (xargs :mode :program :stobjs state))
+  ; An error (for example, contradictory hypotheses, when the goal is about
+  ; to be proved anyway) leaves the body as it is, without output.
   (mv-let (erp val state)
-    (acl2::rewrite$ tbody
-                    :hyps hyps
-                    :equiv 'iff
-                    :prove-forced-assumptions nil
-                    :ctx ctx)
+    (with-output! :off (error)
+      (acl2::rewrite$ tbody
+                      :hyps hyps
+                      :equiv 'iff
+                      :prove-forced-assumptions nil
+                      :ctx ctx))
     (value (zqr-normalize (if erp tbody (car val))))))
 
 (defun zqr-hyp-p (prop hyps)
@@ -1305,11 +1388,21 @@
 
 (defun zqr-computed (mode laws pending seen depth clause stable world ctx
                           state)
+
+; Mode is :main (plan at stable goals), :eager (plan now, once, then :main),
+; (:beta . terms) or (:gen . terms) (the steps of a justification goal).
+
   (declare (xargs :mode :program :stobjs state))
   (cond
+   ((and (consp mode) (eq (car mode) :beta))
+    (value `(:computed-hint-replacement
+             ((zqr-computed '(:gen . ,(cdr mode)) ',laws nil ',seen ',depth
+                            clause stable-under-simplificationp world ctx
+                            state))
+             :clause-processor (zqr-beta-cp clause))))
    ((and (consp mode) (eq (car mode) :gen))
     (value `(:computed-hint-replacement
-             ((zqr-computed :main ',laws nil ',seen ',depth clause
+             ((zqr-computed :eager ',laws nil ',seen ',depth clause
                             stable-under-simplificationp world ctx state))
              :clause-processor
              (acl2::generalize-termlist-cp clause '(,(cdr mode) zqw)))))
@@ -1317,11 +1410,12 @@
     (mv-let (kw gen)
       (zqr-justification (zqr-find-pending (car clause) pending) world)
       (value `(:computed-hint-replacement
-               ((zqr-computed '(:gen . ,gen) ',laws nil ',seen ',(1- depth)
+               ((zqr-computed '(:beta . ,gen) ',laws nil ',seen ',(1- depth)
                               clause stable-under-simplificationp world ctx
                               state))
                ,@kw))))
-   ((or (not stable) (zp depth)) (value nil))
+   ((zp depth) (value nil))
+   ((and (not stable) (not (eq mode :eager))) (value nil))
    (t
     (let ((names (zqr-binder-names world)))
       (er-let* ((r (zqr-plan-clause (zqr-calls-lst clause names nil) clause
@@ -1331,15 +1425,23 @@
                                             (strip-cars (car r)))))
                (pairs (zqr-outermost-pairs pairs pairs)))
           (value
-           (and pairs
-                `(:computed-hint-replacement
-                  ((zqr-computed :main ',laws ',pairs
-                                 ',(append (strip-cars pairs) seen) ',depth
-                                 clause stable-under-simplificationp world ctx
-                                 state))
-                  :clause-processor
-                  (acl2::equality-substitute-clause
-                   clause ',(zqr-pairs-to-alist pairs) state))))))))))
+           (cond
+            (pairs
+             `(:computed-hint-replacement
+               ((zqr-computed :main ',laws ',pairs
+                              ',(append (strip-cars pairs) seen) ',depth
+                              clause stable-under-simplificationp world ctx
+                              state))
+               :clause-processor
+               (acl2::equality-substitute-clause
+                clause ',(zqr-pairs-to-alist pairs) state)))
+            ((eq mode :eager)
+             ; Nothing to replace now: continue as :main.
+             `(:computed-hint-replacement
+               ((zqr-computed :main ',laws nil ',seen ',depth clause
+                              stable-under-simplificationp world ctx state))
+               :no-op t))
+            (t nil)))))))))
 
 (defmacro quant-rewrite ()
   `(zqr-computed :main nil nil nil *zqr-depth* clause
