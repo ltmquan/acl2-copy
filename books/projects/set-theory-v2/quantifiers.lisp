@@ -767,29 +767,59 @@
            (list args kind bound thm)))
         (t (zq-quant-info-1 fn (cdr alist)))))
 
-(defun zq-eligible-calls (clause wrld)
+(mutual-recursion
+ (defun zq-quant-calls (x alist acc)
 
-; The calls in clause of quantified functions that a witness instantiates:
-; an exists in the conclusion (a positive literal) and a forall in a
-; hypothesis (a negated literal).  Returns a list of (call . info).
+; Adds to acc each call in term x of a quantified function, as (call . info).
+; Lambda bodies are skipped, since their variables are not the clause's.
 
+   (declare (xargs :mode :program))
+   (cond ((or (atom x) (eq (car x) 'quote)) acc)
+         (t (let* ((acc (zq-quant-calls-lst (cdr x) alist acc))
+                   (info (and (symbolp (car x))
+                              (zq-quant-info-1 (car x) alist))))
+              (if (and info (not (assoc-equal x acc)))
+                  (cons (cons x info) acc)
+                acc)))))
+ (defun zq-quant-calls-lst (x alist acc)
+   (declare (xargs :mode :program))
+   (if (endp x)
+       acc
+     (zq-quant-calls-lst (cdr x) alist
+                         (zq-quant-calls (car x) alist acc)))))
+
+(defun zq-eligible-calls-1 (clause alist acc)
   (declare (xargs :mode :program))
   (if (endp clause)
-      nil
+      acc
     (let* ((lit (car clause))
            (neg (and (consp lit) (eq (car lit) 'not)))
            (call (if neg (cadr lit) lit))
            (info (and (consp call)
                       (symbolp (car call))
-                      (zq-quant-info-1 (car call)
-                                       (table-alist 'zq-table wrld))))
-           (rest (zq-eligible-calls (cdr clause) wrld)))
-      (if (and info
-               (if neg
-                   (eq (nth 1 info) 'forall)
-                 (eq (nth 1 info) 'exists)))
-          (cons (cons call info) rest)
-        rest))))
+                      (zq-quant-info-1 (car call) alist)))
+           (acc (if info
+                    (if (and (eq (nth 1 info) (if neg 'forall 'exists))
+                             (not (assoc-equal call acc)))
+                        (cons (cons call info) acc)
+                      acc)
+                  (zq-quant-calls call alist acc)))
+           (acc (if (and info (consp call))
+                    (zq-quant-calls-lst (cdr call) alist acc)
+                  acc)))
+      (zq-eligible-calls-1 (cdr clause) alist acc))))
+
+(defun zq-eligible-calls (clause wrld)
+
+; The calls in clause of quantified functions that a witness instantiates,
+; as a list of (call . info).  A call that is a whole literal is taken only
+; when an instance can help: an exists in the conclusion (a positive
+; literal) or a forall in a hypothesis (a negated literal).  A call inside a
+; literal, for example under equal, is always taken: its instance is true
+; either way, and the case split on it can use it.
+
+  (declare (xargs :mode :program))
+  (reverse (zq-eligible-calls-1 clause (table-alist 'zq-table wrld) nil)))
 
 (defun zq-instances-for-call (call info tuples used)
   (declare (xargs :mode :program))

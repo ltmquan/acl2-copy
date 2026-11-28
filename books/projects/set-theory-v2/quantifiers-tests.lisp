@@ -248,9 +248,20 @@
 (defthmdz nonempty-exists-q
   (equal (equal s 0)
          (not (exists y (in y s))))
-  :hints (("Goal" :cases ((equal s 0)))
-          (witness (min-in s))
-          (quant::skosimp) (quant::inst?)))
+  :hints ((witness (min-in s))))
+
+; The exists of in-union under equal, with two witnesses.
+(defthmz in-union2-q
+  (equal (in x (union2 a b))
+         (or (in x a) (in x b)))
+  :hints ((witness a b)))
+
+; A forall under equal, and a witness for a set-builder's condition.
+(defthmz in-tbig-inter-q
+  (equal (in x (zsub z (union s) (forall y (implies (in y s) (in z y)))))
+         (and (not (equal s 0))
+              (forall y (implies (in y s) (in x y)))))
+  :hints ((witness (min-in s))))
 
 ; A set-builder in a witness must already have its function.
 (acl2::must-fail
