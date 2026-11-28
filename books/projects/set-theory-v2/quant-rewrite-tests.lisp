@@ -210,6 +210,35 @@
              (forall x (implies (in x a) (exists y (in (cons x y) r)))))
       :hints ((quant-rewrite-laws)))
 
+;;; Merging an inner quantifier of the same kind into the outer one (a law).
+
+(thmz (equal (forall x (implies (in x a)
+                                (forall y (implies (in y b)
+                                                   (in (cons x y) c)))))
+             (forall (x y) (implies (and (in x a) (in y b))
+                                    (in (cons x y) c))))
+      :hints ((quant-rewrite-laws)))
+
+(thmz (equal (exists x (and (in x a) (exists y (in (cons x y) r))))
+             (exists (x y) (and (in x a) (in (cons x y) r))))
+      :hints ((quant-rewrite-laws)))
+
+;;; Splitting over a disjunction (a law), when each case becomes
+;;; quantifier-free: the exists of in-union with (in y (pair a b)), that is
+;;; (or (equal y a) (equal y b)), and the forall of inter with the same.
+
+(defthmz in-union2-by-laws
+  (equal (in x (union2 a b))
+         (or (in x a) (in x b)))
+  :hints ((quant-rewrite-laws))
+  :rule-classes nil)
+
+(defthmz in-inter2-by-laws
+  (equal (in x (inter2 a b))
+         (and (in x a) (in x b)))
+  :hints ((quant-rewrite-laws))
+  :rule-classes nil)
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Set-builders
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -261,14 +290,17 @@
           (quant-rewrite-laws))
   :rule-classes nil)
 
-; Without the witness it fails: the exists of in-union, (exists y (and (in x
-; y) (in y (zimg ...)))), would need its conjunct, the exists of the image,
-; merged into it, which is not one of the laws.
-(acl2::must-fail
- (defthmz in-cartesian-without-witness
-   (equal (in x (cartesian a b))
-          (and (consp x)
-               (in (car x) a)
-               (in (cdr x) b)))
-   :hints ((quant-rewrite-laws))
-   :rule-classes nil))
+; Without the witness, the laws do it: the exists of in-union,
+;   (exists y (and (in x y) (in y (zimg x1 a (zimg y1 b (cons x1 y1)))))),
+; gets the exists of the outer image merged into it (after $replacement),
+; then y := (zimg y1 b (cons x1 y1)) by the one-point rule (the point
+; mentions the bound x1), the exists of the inner image merged, x = (cons x1
+; y1) split by the rewriter into (car x) = x1 and (cdr x) = y1, and the
+; one-point rule twice leaves no bound variable.
+(defthmz in-cartesian-by-laws
+  (equal (in x (cartesian a b))
+         (and (consp x)
+              (in (car x) a)
+              (in (cdr x) b)))
+  :hints ((quant-rewrite-laws))
+  :rule-classes nil)
