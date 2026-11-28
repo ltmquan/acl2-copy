@@ -745,3 +745,129 @@
    (and (consp x)
         (or (zq-has-quantifier (car x))
             (zq-has-quantifier-lst (cdr x))))))
+
+;;; The :witness hint
+
+(defun zq-quant-info-1 (fn alist)
+  (declare (xargs :mode :program))
+  (cond ((endp alist) nil)
+        ((and (consp (car alist))
+              (consp (cdar alist))
+              (eq (car (cdar alist)) fn))
+         (let* ((val (cdar alist))
+                (args (nth 1 val))
+                (kind (nth 2 val))
+                (bvars (nth 3 val))
+                (opts (nth 6 val))
+                (bound (if (symbolp bvars) (list bvars) bvars))
+                (thm (or (zq-option :thm-name opts)
+                         (acl2::add-suffix fn (if (eq kind 'exists)
+                                                  "-SUFF"
+                                                "-NECC")))))
+           (list args kind bound thm)))
+        (t (zq-quant-info-1 fn (cdr alist)))))
+
+(defun zq-eligible-calls (clause wrld)
+
+; The calls in clause of quantified functions that a witness instantiates:
+; an exists in the conclusion (a positive literal) and a forall in a
+; hypothesis (a negated literal).  Returns a list of (call . info).
+
+  (declare (xargs :mode :program))
+  (if (endp clause)
+      nil
+    (let* ((lit (car clause))
+           (neg (and (consp lit) (eq (car lit) 'not)))
+           (call (if neg (cadr lit) lit))
+           (info (and (consp call)
+                      (symbolp (car call))
+                      (zq-quant-info-1 (car call)
+                                       (table-alist 'zq-table wrld))))
+           (rest (zq-eligible-calls (cdr clause) wrld)))
+      (if (and info
+               (if neg
+                   (eq (nth 1 info) 'forall)
+                 (eq (nth 1 info) 'exists)))
+          (cons (cons call info) rest)
+        rest))))
+
+(defun zq-instances-for-call (call info tuples used)
+  (declare (xargs :mode :program))
+  (cond ((endp tuples) nil)
+        (t (let* ((args (nth 0 info))
+                  (bound (nth 2 info))
+                  (thm (nth 3 info))
+                  (tuple (car tuples))
+                  (inst (and (eql (len tuple) (len bound))
+                             `(:instance ,thm
+                                         ,@(pairlis$ args
+                                                     (pairlis$ (cdr call)
+                                                               nil))
+                                         ,@(pairlis$ bound
+                                                     (pairlis$ tuple nil)))))
+                  (rest (zq-instances-for-call call info (cdr tuples) used)))
+             (if (and inst (not (member-equal inst used)))
+                 (cons inst rest)
+               rest)))))
+
+(defun zq-witness-instances (eligible tuples used)
+  (declare (xargs :mode :program))
+  (if (endp eligible)
+      nil
+    (union-equal (zq-instances-for-call (caar eligible) (cdar eligible)
+                                        tuples used)
+                 (zq-witness-instances (cdr eligible) tuples used))))
+
+(defun zq-translate-terms (terms ctx wrld state)
+  (declare (xargs :mode :program :stobjs state))
+  (if (endp terms)
+      (value nil)
+    (er-let* ((tt (acl2::translate (car terms) t t t ctx wrld state))
+              (rest (zq-translate-terms (cdr terms) ctx wrld state)))
+      (value (cons tt rest)))))
+
+(defun zq-elab-witness (w ctx wrld state)
+
+; A witness is a term, or (:tuple term ... term).  Set-builders and
+; quantifiers in it must already have their functions.
+
+  (declare (xargs :mode :program :stobjs state))
+  (let ((terms (if (and (consp w) (eq (car w) :tuple)) (cdr w) (list w))))
+    (er-let* ((r (elab-q-lst terms nil nil ctx wrld state)))
+      (if (nth 3 r)
+          (er soft ctx
+              "The witness ~x0 has a quantifier or set-builder that has no ~
+               function yet.  Introduce it with defunz or a theorem first."
+              w)
+        (zq-translate-terms (nth 0 r) ctx wrld state)))))
+
+(defun zq-elab-witnesses (ws ctx wrld state)
+  (declare (xargs :mode :program :stobjs state))
+  (if (endp ws)
+      (value nil)
+    (er-let* ((tuple (zq-elab-witness (car ws) ctx wrld state))
+              (rest (zq-elab-witnesses (cdr ws) ctx wrld state)))
+      (value (cons tuple rest)))))
+
+(defun zq-witness-computed (ws used clause stable world ctx state)
+  (declare (xargs :mode :program :stobjs state))
+  (if (not stable)
+      (value nil)
+    (er-let* ((tuples (zq-elab-witnesses ws ctx world state)))
+      (let ((insts (zq-witness-instances (zq-eligible-calls clause world)
+                                         tuples used)))
+        (value
+         (and insts
+              `(:computed-hint-replacement
+                ((zq-witness-computed ',ws ',(append insts used) clause
+                                      stable-under-simplificationp world ctx
+                                      state))
+                :use ,insts)))))))
+
+(defmacro witness (&rest ws)
+
+; (witness w ... w), in a list of hints: each w is a term, or (:tuple term
+; ... term) for a quantifier with several bound variables.
+
+  `(zq-witness-computed ',ws nil clause stable-under-simplificationp world ctx
+                        state))

@@ -224,3 +224,35 @@
 (assert-event
  (not (acl2::enabled-runep '(:rewrite subset-union-elements)
                           (acl2::ens state) (w state))))
+
+;;; Witness hints
+
+; The row of a product: a set-builder in the witness becomes a call of the
+; function already made for it.
+(defunz tcartesian (a b)
+  (union (zimg x a (zimg y b (cons x y)))))
+
+(defthmz cons-in-tcartesian
+  (implies (and (in u a) (in v b))
+           (in (cons u v) (tcartesian a b)))
+  :hints ((witness (zimg y b (cons u y)))
+          (quant::skosimp) (quant::inst?)))
+
+(acl2::must-fail
+ (defthmz cons-in-tcartesian-no-witness
+   (implies (and (in u a) (in v b))
+            (in (cons u v) (tcartesian a b)))
+   :hints ((quant::skosimp) (quant::inst?))))
+
+; An exists under equal, with a witness from global choice.
+(defthmdz nonempty-exists-q
+  (equal (equal s 0)
+         (not (exists y (in y s))))
+  :hints (("Goal" :cases ((equal s 0)))
+          (witness (min-in s))
+          (quant::skosimp) (quant::inst?)))
+
+; A set-builder in a witness must already have its function.
+(acl2::must-fail
+ (thmz (implies (in u a) (exists y (in y a)))
+       :hints ((witness (zsub x a (in x u))))))
