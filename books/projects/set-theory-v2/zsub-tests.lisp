@@ -53,14 +53,24 @@
         '(implies (if (force (zfc)) (force (tinter$prop)) 'nil)
                   (equal (tinter u v) (tinter u v)))))
 
-; A new set-builder gets a generated function and its prop.
+; A set-builder whose set is not a variable is looked up in general form, with
+; the set as an argument: here it becomes a call of tinter.
 (defthmz in-zsub-pair
   (equal (in z (zsub x (pair a b) (in x c)))
          (and (or (equal z a) (equal z b))
               (in z c))))
 
 (assert-event
- (let ((hyps (cadr (acl2::formula 'in-zsub-pair nil (w state)))))
+ (equal (cadr (caddr (acl2::formula 'in-zsub-pair nil (w state))))
+        '(in z (tinter (pair a b) c))))
+
+; A new set-builder gets a generated function and its prop.
+(defthmz in-zsub-has
+  (equal (in z (zsub x a (in c x)))
+         (and (in z a) (in c z))))
+
+(assert-event
+ (let ((hyps (cadr (acl2::formula 'in-zsub-has nil (w state)))))
    (and (equal (car hyps) 'if)
         (equal (cadr hyps) '(force (zfc)))
         (equal (car (caddr hyps)) 'force))))
@@ -79,18 +89,37 @@
                       (cadr (acl2::formula 'self-tinter-is-identity nil
                                            (w state))))))
 
-; Nested: a set-builder whose set is a set-builder.
+; Nested: a set-builder whose set is a set-builder.  The inner one is tinter;
+; the outer one, with that set as an argument, is tdiff.
 (defthmz in-nested-zsub
   (equal (in z (zsub x (zsub y a (in y b)) (not (in x c))))
          (and (in z a) (in z b) (not (in z c)))))
+
+(assert-event
+ (equal (cadr (caddr (acl2::formula 'in-nested-zsub nil (w state))))
+        '(in z (tdiff (tinter a b) c))))
+
+; A set-builder that is an instance of an earlier one, with a term in place of
+; a variable, becomes a call of the earlier one's function.
+(defunz trow (b x)
+  (zimg y b (cons x y)))
+
+(defthmz in-trow-car
+  (implies (and (consp p) (in (cdr p) b))
+           (in p (zimg y b (cons (car p) y))))
+  :hints ((witness (cdr p))))
+
+(assert-event
+ (equal (caddr (acl2::formula 'in-trow-car nil (w state)))
+        '(in p (trow b (car p)))))
 
 ;;; Display
 
 (assert-event
  (let* ((wrld (w state))
-        (name (zs-lookup (zs-key :zsub '(a b c) 'x '(pair a b) '(in x c)) nil wrld)))
-   (equal (zq-untranslate-preprocess (list name 'p 'q 'x) wrld)
-          '(zsub x1 (pair p q) (in x1 x)))))
+        (name (zs-lookup (zs-key :zsub '(a c) 'x 'a '(in c x)) nil wrld)))
+   (equal (zq-untranslate-preprocess (list name 'p 'x) wrld)
+          '(zsub x1 p (in x x1)))))
 
 ;;; Errors and the table guard
 
@@ -101,3 +130,35 @@
 ; Zfc-table refuses an entry that does not name the event zsub-define makes.
 (acl2::must-fail
  (table zfc-table 'tinter$prop '(zsub tinter (a b) x a (not (in x b)) nil)))
+
+;;; Matching
+
+; A definition used inline on a term: the set and the condition both mention
+; the term, and the set-builder becomes a call of tbig-tinter.
+(defthmz tbig-tinter-of-pair
+  (equal (zsub x (union (pair a b))
+               (forall y (implies (in y (pair a b)) (in x y))))
+         (tbig-tinter (pair a b)))
+  :rule-classes nil)
+
+(assert-event
+ (equal (caddr (acl2::formula 'tbig-tinter-of-pair nil (w state)))
+        '(equal (tbig-tinter (pair a b)) (tbig-tinter (pair a b)))))
+
+; A term in two places matches a function with two arguments.
+(defthmz tinter-of-same
+  (equal (zsub x (union c) (in x (union c)))
+         (tinter (union c) (union c)))
+  :rule-classes nil)
+
+(assert-event
+ (equal (caddr (acl2::formula 'tinter-of-same nil (w state)))
+        '(equal (tinter (union c) (union c)) (tinter (union c) (union c)))))
+
+; With :new-function :error, a set-builder that matches nothing is refused.
+(table zq-settings :new-function :error)
+
+(acl2::must-fail
+ (thmz (equal (zsub x c (in c (pair x x))) 0)))
+
+(table zq-settings :new-function :warn)

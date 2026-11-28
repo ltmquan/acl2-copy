@@ -267,3 +267,23 @@
 (acl2::must-fail
  (thmz (implies (in u a) (exists y (in y a)))
        :hints ((witness (zsub x a (in x u))))))
+
+; A witness for a row of a non-variable: the row becomes a call of the
+; function for tcartesian's inner set-builder.
+(defthmz in-tcartesian
+  (equal (in x (tcartesian a b))
+         (and (consp x) (in (car x) a) (in (cdr x) b)))
+  :hints ((witness (zimg y b (cons (car x) y)) (cdr x))))
+
+;;; Generalization: a quantifier with a term in place of a variable becomes a
+;;; call of the function for the general formula.
+
+(defthmz subset2-of-union
+  (implies (forall a (implies (in a (union x)) (in a y)))
+           (subset2 (union x) y))
+  :rule-classes nil)
+
+(assert-event
+ (equal (acl2::formula 'subset2-of-union nil (w state))
+        '(implies (if (subset2 (union x) y) (force (zfc)) 'nil)
+                  (subset2 (union x) y))))

@@ -575,6 +575,296 @@
                              nil nil nil tbody)
             `((zimg-define ,name ,args ,x ,a-new ,term-new ,guard)))))
 
+;;; Matching.  A quantifier or set-builder whose exact formula has no function
+;;; becomes a call of a function whose formula it is an instance of: the
+;;; function's arguments may be bound to terms, but its bound variables only to
+;;; the formula's own bound variables, and the terms may not mention those.
+;;; So (zimg y b (cons (car x) y)) becomes a call of the function for
+;;; (zimg y b (cons x y)), with (car x) for x.  Among several matches the most
+;;; specific one wins (the one whose terms are smallest), then the most recent.
+;;;
+;;; When nothing matches, a new function is made, in the most general form:
+;;; the maximal subterms that do not mention the bound variables (other than
+;;; variables and constants) become arguments, one for each occurrence.  The
+;;; setting :new-function in zq-settings says whether that is announced with a
+;;; warning (:warn, the default), refused (:error), or done quietly (:quiet).
+
+(defun zq-gen-var (term alist avoid)
+
+; Each occurrence gets its own variable, so that the new function is as
+; general as possible; matching finds its instances, including those with
+; equal terms in several places.
+
+  (declare (xargs :mode :program))
+  (let ((v (zq-fresh-var 'g (append (strip-cars alist) avoid) 0)))
+    (mv v (acons v term alist))))
+
+(defun zq-list-term (terms)
+  (declare (xargs :mode :program))
+  (if (endp terms)
+      acl2::*nil*
+    (list 'cons (car terms) (zq-list-term (cdr terms)))))
+
+(mutual-recursion
+ (defun zq-gen (x bound avoid alist)
+   (declare (xargs :mode :program))
+   (cond ((or (acl2::variablep x) (acl2::fquotep x)) (mv x alist))
+         ((not (intersectp-eq bound (acl2::all-vars x)))
+          (zq-gen-var x alist avoid))
+         ((and (eq (car x) 'zq-placeholder)
+               (acl2::quotep (cadr x)))
+          (mv-let (elts alist)
+            (zq-gen-lst (translated-list-elements (caddr x)) bound avoid
+                        alist)
+            (mv (list 'zq-placeholder (cadr x) (zq-list-term elts)) alist)))
+         (t (mv-let (args alist)
+              (zq-gen-lst (cdr x) bound avoid alist)
+              (mv (cons (car x) args) alist)))))
+ (defun zq-gen-lst (x bound avoid alist)
+   (declare (xargs :mode :program))
+   (if (endp x)
+       (mv nil alist)
+     (mv-let (a alist)
+       (zq-gen (car x) bound avoid alist)
+       (mv-let (rest alist)
+         (zq-gen-lst (cdr x) bound avoid alist)
+         (mv (cons a rest) alist))))))
+
+(defun sublis-var-to-terms (vars alist)
+  (declare (xargs :mode :program))
+  (if (endp vars)
+      nil
+    (cons (let ((pair (assoc-eq (car vars) alist)))
+            (if pair (cdr pair) (car vars)))
+          (sublis-var-to-terms (cdr vars) alist))))
+
+(defun zq-gen-parts (terms-ph bound)
+
+; Returns nil if no subterm of terms-ph is generalized, else (gterms gargs
+; actuals-ph actuals): the general terms (with calls), their arguments, and
+; the terms to call the function on, with placeholders and with calls.
+
+  (declare (xargs :mode :program))
+  (mv-let (gterms-ph alist)
+    (zq-gen-lst terms-ph bound
+                (append bound (acl2::all-vars1-lst terms-ph nil)) nil)
+    (and alist
+         (let* ((gterms (placeholders-to-calls-lst gterms-ph))
+                (gargs (set-difference-eq (term-list-vars-in-order gterms nil)
+                                          bound))
+                (actuals-ph (sublis-var-to-terms gargs alist)))
+           (list gterms gargs actuals-ph
+                 (placeholders-to-calls-lst actuals-ph))))))
+
+;;; Matching (see above)
+
+(table zq-settings :new-function :warn)
+
+(defun zq-new-function-setting (wrld)
+  (declare (xargs :mode :program))
+  (let ((pair (assoc-eq :new-function (table-alist 'zq-settings wrld))))
+    (if pair (cdr pair) :warn)))
+
+(defun zq-fvars (n)
+  (declare (xargs :mode :program))
+  (strip-cdrs (zq-canonical-vars 'zq-f 0 (make-list n))))
+
+(defun zq-bound-ok (bvars alist)
+
+; Each of bvars, if bound by the match, is bound to itself.
+
+  (declare (xargs :mode :program))
+  (or (endp bvars)
+      (and (let ((pair (assoc-eq (car bvars) alist)))
+             (or (null pair) (eq (cdr pair) (car bvars))))
+           (zq-bound-ok (cdr bvars) alist))))
+
+(defun zq-match-actuals (fvars alist bvars)
+
+; The terms bound to fvars, or :fail if one is unbound or mentions bvars.
+
+  (declare (xargs :mode :program))
+  (if (endp fvars)
+      nil
+    (let ((pair (assoc-eq (car fvars) alist)))
+      (if (or (null pair)
+              (intersectp-eq bvars (acl2::all-vars (cdr pair))))
+          :fail
+        (let ((rest (zq-match-actuals (cdr fvars) alist bvars)))
+          (if (eq rest :fail)
+              :fail
+            (cons (cdr pair) rest)))))))
+
+(defun zq-match-terms (pats terms nargs bvars)
+
+; The actuals for a function whose key has formula pats, to give terms (with
+; bound variables already renamed bvars), or :fail.
+
+  (declare (xargs :mode :program))
+  (mv-let (ans alist)
+    (acl2::one-way-unify (cons 'zq-match pats) (cons 'zq-match terms))
+    (if (and ans (zq-bound-ok bvars alist))
+        (zq-match-actuals (zq-fvars nargs) alist bvars)
+      :fail)))
+
+(defun zq-key-shape (key)
+
+; (header nargs pats) for a key in zq-table or zfc-table: the header is
+; (kind nbound) for a quantifier, (tag) for a set-builder.
+
+  (declare (xargs :mode :program))
+  (if (member-eq (car key) '(:zsub :zimg))
+      (list (list (car key)) (nth 1 key) (nthcdr 2 key))
+    (list (list (car key) (nth 1 key)) (nth 2 key) (nthcdr 3 key))))
+
+(defun zq-actuals-size (actuals)
+  (declare (xargs :mode :program))
+  (if (endp actuals)
+      0
+    (+ (acl2-count (car actuals)) (zq-actuals-size (cdr actuals)))))
+
+(defun zq-better-match (size rank best)
+
+; Best is nil or (name actuals size rank).
+
+  (declare (xargs :mode :program))
+  (or (null best)
+      (< size (nth 2 best))
+      (and (eql size (nth 2 best))
+           (> rank (nth 3 best)))))
+
+(defun zq-match-cands (cands header terms bvars best)
+
+; Cands is a list of (key name . rank).
+
+  (declare (xargs :mode :program))
+  (if (endp cands)
+      best
+    (let* ((key (car (car cands)))
+           (name (cadr (car cands)))
+           (rank (cddr (car cands)))
+           (shape (and (consp key) (zq-key-shape key)))
+           (actuals (if (and shape
+                             (equal (nth 0 shape) header)
+                             (natp (nth 1 shape))
+                             (eql (len (nth 2 shape)) (len terms)))
+                        (zq-match-terms (nth 2 shape) terms (nth 1 shape)
+                                        bvars)
+                      :fail))
+           (size (and (not (eq actuals :fail)) (zq-actuals-size actuals))))
+      (zq-match-cands (cdr cands) header terms bvars
+                      (if (and size (zq-better-match size rank best))
+                          (list name actuals size rank)
+                        best)))))
+
+(defun zq-rank (name wrld)
+  (declare (xargs :mode :program))
+  (or (getpropc name 'acl2::absolute-event-number nil wrld) 0))
+
+(defun zq-pending-cands (pending)
+
+; Functions of the current elaboration, not yet defined: the most recent.
+
+  (declare (xargs :mode :program))
+  (if (endp pending)
+      nil
+    (cons (list* (caar pending) (cdar pending) (expt 2 60))
+          (zq-pending-cands (cdr pending)))))
+
+(defun zq-table-cands (alist verify wrld)
+  (declare (xargs :mode :program))
+  (cond ((endp alist) nil)
+        ((and (consp (car alist))
+              (consp (cdar alist))
+              (symbolp (car (cdar alist)))
+              (or (not verify)
+                  (equal (getpropc (car (cdar alist)) 'acl2::guard acl2::*t*
+                                   wrld)
+                         acl2::*t*)))
+         (cons (list* (caar alist) (car (cdar alist))
+                      (zq-rank (car (cdar alist)) wrld))
+               (zq-table-cands (cdr alist) verify wrld)))
+        (t (zq-table-cands (cdr alist) verify wrld))))
+
+(defun zs-table-cands (alist wrld)
+  (declare (xargs :mode :program))
+  (cond ((endp alist) nil)
+        ((and (consp (car alist))
+              (consp (cdar alist))
+              (member-eq (car (cdar alist)) '(zsub zimg)))
+         (let ((key (zs-entry-key (cdar alist) wrld)))
+           (if key
+               (cons (list* key (nth 1 (cdar alist))
+                            (zq-rank (nth 1 (cdar alist)) wrld))
+                     (zs-table-cands (cdr alist) wrld))
+             (zs-table-cands (cdr alist) wrld))))
+        (t (zs-table-cands (cdr alist) wrld))))
+
+(defun zq-match-quant (kind bound tbody pending verify wrld)
+
+; Nil, or (name actuals) for a quantifier with translated body tbody.
+
+  (declare (xargs :mode :program))
+  (let* ((balist (zq-canonical-vars 'zq-b 0 bound))
+         (best (zq-match-cands
+                (append (zq-pending-cands pending)
+                        (zq-table-cands (table-alist 'zq-table wrld) verify
+                                        wrld))
+                (list kind (len bound))
+                (list (acl2::sublis-var balist tbody))
+                (strip-cdrs balist) nil)))
+    (and best (list (nth 0 best) (nth 1 best)))))
+
+(defun zq-match-set (tag xv ts tu pending wrld)
+  (declare (xargs :mode :program))
+  (let* ((balist (list (cons xv 'zq-b0)))
+         (best (zq-match-cands
+                (append (zq-pending-cands pending)
+                        (zs-table-cands (table-alist 'zfc-table wrld) wrld))
+                (list tag)
+                (list (acl2::sublis-var balist ts)
+                      (acl2::sublis-var balist tu))
+                '(zq-b0) nil)))
+    (and best (list (nth 0 best) (nth 1 best)))))
+
+(mutual-recursion
+ (defun zq-calls-to-placeholders (term names)
+
+; Calls of names (functions of the current elaboration, not yet defined)
+; become placeholders, so that the term translates.
+
+   (declare (xargs :mode :program))
+   (cond ((or (acl2::variablep term) (acl2::fquotep term)) term)
+         ((consp (car term))
+          (cons (car term) (zq-calls-to-placeholders-lst (cdr term) names)))
+         ((member-eq (car term) names)
+          (list 'zq-placeholder (list 'quote (car term))
+                (zq-list-term (zq-calls-to-placeholders-lst (cdr term)
+                                                            names))))
+         (t (cons (car term) (zq-calls-to-placeholders-lst (cdr term)
+                                                           names)))))
+ (defun zq-calls-to-placeholders-lst (terms names)
+   (declare (xargs :mode :program))
+   (if (endp terms)
+       nil
+     (cons (zq-calls-to-placeholders (car terms) names)
+           (zq-calls-to-placeholders-lst (cdr terms) names)))))
+
+(defun zq-new-function-check (name formula ctx wrld state)
+  (declare (xargs :mode :program :stobjs state))
+  (case (zq-new-function-setting wrld)
+    (:error (er soft ctx
+                "No function matches ~x0.  Define one with defunz first, or ~
+                 allow new functions with (table zq-settings :new-function ~
+                 :warn)."
+                formula))
+    (:quiet (value nil))
+    (t (pprogn (acl2::warning$ ctx "Zq"
+                               "No function matches ~x0, so ~x1 is generated ~
+                                for it."
+                               formula name)
+               (value nil)))))
+
 (mutual-recursion
  (defun elab-q (x pending verify ctx wrld state)
    (declare (xargs :mode :program :stobjs state))
@@ -596,12 +886,30 @@
                                              bound))
                     (key (zq-key kind bound args tbody))
                     (old (zq-lookup key pending verify wrld))
+                    (m (and (not old)
+                            (zq-match-quant kind bound tbody pending verify
+                                            wrld)))
+                    (old (if m (car m) old))
+                    (g (and (not old) (zq-gen-parts (list tbody-ph) bound)))
+                    (tbody (if g (car (nth 0 g)) tbody))
+                    (body-new (if g tbody body-new))
+                    (args (if g (nth 1 g) args))
+                    (key (if g (zq-key kind bound args tbody) key))
+                    (actuals (cond (m (cadr m)) (g (nth 3 g)) (t args)))
+                    (actuals-ph (cond (m (zq-calls-to-placeholders-lst
+                                          (cadr m) (strip-cdrs pending)))
+                                      (g (nth 2 g))
+                                      (t args)))
                     (name (or old
                               (zq-fresh-name 'zq$ 1 (strip-cdrs pending)
                                              wrld))))
+              (er-progn
+               (if old
+                   (value nil)
+                 (zq-new-function-check name x ctx wrld state))
                (value
-                (list (cons name args)
-                      `(zq-placeholder ',name (list ,@args))
+                (list (cons name actuals)
+                      `(zq-placeholder ',name (list ,@actuals-ph))
                       (if old pending (acons key name pending))
                       (cond
                        ((not old)
@@ -615,62 +923,64 @@
                              (not (eq (acl2::symbol-class old wrld)
                                       :common-lisp-compliant)))
                         (append events `((verify-guards ,old))))
-                       (t events))))))))))
-    ((zsub-form-p x)
+                       (t events)))))))))))
+    ((or (zsub-form-p x) (zimg-form-p x))
      (er-let* ((p (elab-zsub-parts x pending verify ctx wrld state)))
-       (let* ((xv (cadr x))
+       (let* ((tag (if (eq (car x) 'zsub) :zsub :zimg))
+              (xv (cadr x))
               (s-new (nth 0 p))
-              (phi-new (nth 1 p))
+              (u-new (nth 1 p))
               (ts (nth 2 p))
-              (tphi (nth 3 p))
+              (tu (nth 3 p))
               (pending (nth 4 p))
               (events (nth 5 p))
               (args (set-difference-eq
-                     (term-list-vars-in-order (list ts tphi) nil)
+                     (term-list-vars-in-order (list ts tu) nil)
                      (list xv)))
-              (key (zs-key :zsub args xv ts tphi))
+              (key (zs-key tag args xv ts tu))
               (old (zs-lookup key pending wrld))
+              (m (and (not old) (zq-match-set tag xv ts tu pending wrld)))
+              (old (if m (car m) old))
+              (g (and (not old)
+                      (zq-gen-parts (list (nth 6 p) (nth 7 p)) (list xv))))
+              (ts (if g (car (nth 0 g)) ts))
+              (tu (if g (cadr (nth 0 g)) tu))
+              (s-new (if g ts s-new))
+              (u-new (if g tu u-new))
+              (args (if g (nth 1 g) args))
+              (key (if g (zs-key tag args xv ts tu) key))
+              (actuals (cond (m (cadr m)) (g (nth 3 g)) (t args)))
+              (actuals-ph (cond (m (zq-calls-to-placeholders-lst
+                                    (cadr m) (strip-cdrs pending)))
+                                (g (nth 2 g))
+                                (t args)))
               (name (or old
-                        (zq-fresh-name 'zs$ 1 (strip-cdrs pending) wrld))))
+                        (zq-fresh-name (if (eq tag :zsub) 'zs$ 'zi$) 1
+                                       (strip-cdrs pending) wrld))))
+        (er-progn
+         (if old
+             (value nil)
+           (zq-new-function-check name x ctx wrld state))
          (value
-          (list (cons name args)
-                `(zq-placeholder ',name (list ,@args))
+          (list (cons name actuals)
+                `(zq-placeholder ',name (list ,@actuals-ph))
                 (if old pending (acons key name pending))
-                (if old
-                    events
+                (cond
+                 (old events)
+                 ((eq tag :zsub)
                   (append events
-                          `((zsub-define ,name ,args ,xv ,s-new ,phi-new nil)
+                          `((zsub-define ,name ,args ,xv ,s-new ,u-new nil)
                             (table zq-display-table ',name
-                                   '(,args :zsub ,xv (,ts ,tphi)))))))))))
-    ((zimg-form-p x)
-     (er-let* ((p (elab-zsub-parts x pending verify ctx wrld state)))
-       (let* ((xv (cadr x))
-              (a-new (nth 0 p))
-              (term-new (nth 1 p))
-              (ta (nth 2 p))
-              (tterm (nth 3 p))
-              (pending (nth 4 p))
-              (events (nth 5 p))
-              (args (set-difference-eq
-                     (term-list-vars-in-order (list ta tterm) nil)
-                     (list xv)))
-              (key (zs-key :zimg args xv ta tterm))
-              (old (zs-lookup key pending wrld))
-              (name (or old
-                        (zq-fresh-name 'zi$ 1 (strip-cdrs pending) wrld))))
-         (value
-          (list (cons name args)
-                `(zq-placeholder ',name (list ,@args))
-                (if old pending (acons key name pending))
-                (if old
-                    events
+                                   '(,args :zsub ,xv (,ts ,tu))))))
+                 (t
                   (append events
-                          (zimg-events name args xv a-new term-new ta tterm
-                                       nil)
+                          (zimg-events name args xv s-new u-new ts tu nil)
                           `((table zq-display-table ',name
-                                   '(,args :zimg ,xv (,ta ,tterm)))))))))))
+                                   '(,args :zimg ,xv (,ts ,tu)))))))))))))
     (t (elab-q-lst x pending verify ctx wrld state))))
  (defun elab-zsub-parts (x pending verify ctx wrld state)
+
+; Returns (s-new u-new ts tu pending events ts-ph tu-ph).
 
    (declare (xargs :mode :program :stobjs state))
    (let ((xv (cadr x)))
@@ -685,7 +995,8 @@
                  "The variable ~x0 of ~x1 occurs free in its set ~x2."
                  xv x (caddr x))
            (value (list (nth 0 r1) (nth 0 r2) ts tphi (nth 2 r2)
-                        (append (nth 3 r1) (nth 3 r2)))))))))
+                        (append (nth 3 r1) (nth 3 r2))
+                        ts-ph tphi-ph)))))))
  (defun elab-q-lst (x pending verify ctx wrld state)
    (declare (xargs :mode :program :stobjs state))
    (cond
