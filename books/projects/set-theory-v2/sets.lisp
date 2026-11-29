@@ -30,7 +30,7 @@
          (or (equal a x) (in a s)))
   :hints (("Goal" :in-theory (enable insert))))
 
-(in-theory (disable singleton (:e singleton) insert (:e insert) (:e union2)))
+(in-theory (disable singleton insert))
 
 (defunz inter (s)
   (zsub x (union s) (forall y (implies (in y s) (in x y))))

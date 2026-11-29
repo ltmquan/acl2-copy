@@ -490,6 +490,26 @@
 (defmacro zq-show-theorems (name names)
   `(make-event (zq-show-theorems-fn ',name ',names state)))
 
+;;; A function whose ancestors include a constrained function cannot be
+;;; evaluated: its executable counterpart reaches the constrained function and
+;;; ACL2 leaves the ground call in a hidden comment, which blocks every rule.
+;;; So defunz disables the executable counterpart of such a function.
+
+(defun zq-constrained-ancestor-p (name wrld)
+  (declare (xargs :mode :program))
+  (acl2::loop$ for f in (acl2::instantiable-ancestors (list name) wrld nil)
+               thereis (getpropc f 'acl2::constrainedp nil wrld)))
+
+(defun zq-disable-executable-fn (name state)
+  (declare (xargs :mode :program :stobjs state))
+  (value (if (and (acl2::function-symbolp name (w state))
+                  (zq-constrained-ancestor-p name (w state)))
+             `(in-theory (disable (:e ,name)))
+           '(value-triple :invisible))))
+
+(defmacro zq-disable-executable (name)
+  `(make-event (zq-disable-executable-fn ',name state)))
+
 (defun zq-remove-keyword (key opts)
   (declare (xargs :mode :program))
   (cond ((or (endp opts) (endp (cdr opts))) opts)
@@ -525,6 +545,7 @@
         (er-let* ((evs (defunz-events name args dcls body opts disable ctx
                          state)))
           (value (append evs
+                         `((zq-disable-executable ,name))
                          (and simplify
                               `((encapsulate
                                   ()
@@ -853,6 +874,17 @@
 (verify-guards character-as-ztriple)
 (verify-guards string-as-ztriple)
 (verify-guards symbol-as-ztriple)
+
+; The defunz calls above ran while the functions of the encapsulate still had
+; their local definitions, so their executable counterparts, which now reach
+; the constrained pair and union, are disabled here.
+
+(in-theory (disable (:e subset) (:e singleton) (:e union2) (:e insert)
+                    (:e ztriple) (:e negative-int-as-ztriple)
+                    (:e integer-as-ztriple) (:e numerator-as-ztriple)
+                    (:e ratio-as-ztriple) (:e rational-as-ztriple)
+                    (:e complex-as-ztriple) (:e character-as-ztriple)
+                    (:e string-as-ztriple) (:e symbol-as-ztriple)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Scheme implementations:
