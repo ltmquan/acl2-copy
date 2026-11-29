@@ -2,8 +2,8 @@
 
 (in-package "ZF")
 
-; Experiments with types.lisp: deftypez, register-typez, defdata-subtypez,
-; definez and zdomain.
+; Experiments with types.lisp: deftypez, register-typez, deftypez-subtype,
+; deftypez-disjoint, definez and zdomain.
 
 (include-book "types")
 (include-book "std/testing/must-fail" :dir :system)
@@ -33,21 +33,27 @@
   :satisfies (evenp x)
   :is-set t)
 
-; Parameters (not in defdata).
-(deftypez (elem a) (elementof a)
+; The ZF combinators.  Subsetof: the predicate has a quantifier, the set is a
+; power set.
+(deftypez nat-set (subsetof nat)
   :is-set t)
 
-; Power set; the predicate has a quantifier.
-(deftypez (subset-of a) (subsetof (elem a))
+(deftypez digit-set (subsetof digit)
   :is-set t)
 
-(deftypez (pair-of a b) (cons (elem a) (subset-of b))
+; Elementof: the elements of a given set.
+(deftypez digit-elt (elementof (digit$type))
+  :is-set t)
+
+(deftypez nat-set-pair (cons nat-set nat-set)
   :is-set t)
 
 ; What is generated, for nat-pair:
 ;   nat-pairp                   the predicate
 ;   nat-pair$is-set             (exists s (forall x (equal (in x s) (nat-pairp x))))
 ;   nat-pair$type               its Skolem witness: the set
+;   nat-pair$witness-in         (equal (in x (cartesian (nat$type) (nat$type)))
+;                                      (nat-pairp x)), for the automatic proof
 ;   nat-pair$is-set-holds       the obligation, proved
 ;   nat-pair$type-in            (equal (in x (nat-pair$type)) (nat-pairp x))
 
@@ -65,28 +71,14 @@
   :hints ((witness (digit$type))
           ("Goal" :in-theory (enable small-natp digitp))))
 
-; A set only under a hypothesis: the x in every element of s is the
-; intersection of s when s is not empty (and every set when s is empty).
-(defunz in-allp (x s)
-  (forall y (implies (in y s) (in x y))))
-
-(defthmz in-inter-is-in-all
-  (implies (not (equal s 0))
-           (equal (in x (inter s)) (in-allp x s)))
-  :hints ((quant-rewrite)))
-
-(register-typez in-all :predicate in-allp :params (s)
-  :is-set t
-  :hyps ((not (equal s 0)))
-  :hints ((witness (inter s))))
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Types not proved to be sets
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ; Lists, recursive types (nat-list would clash with ACL2's nat-listp; defdata
-; then proves that the existing predicate is the same).  Lists of naturals are a set (a countable union),
-; but there are no finite sequences in this theory yet to prove it.
+; then proves that the existing predicate is the same).  Lists of naturals are
+; a set (a countable union), but there are no finite sequences in this theory
+; yet to prove it.
 (deftypez nlist (listof nat))
 
 (deftypez tree (oneof 'leaf (cons tree tree)))
@@ -117,15 +109,22 @@
 (acl2::must-fail
  (deftypez nonempty2 all :satisfies (not (equal x 0)) :is-set t))
 
+; No parameters, and elementof takes a set without variables.
+(acl2::must-fail
+ (deftypez (elem a) (elementof a)))
+
+(acl2::must-fail
+ (deftypez elem2 (elementof a)))
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Subtypes and disjointness
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(defdata-subtypez digit nat)
+(deftypez-subtype digit nat)
 
-(defdata-subtypez even-nat nat)
+(deftypez-subtype even-nat nat)
 
-(defdata-disjointz color nat)
+(deftypez-disjoint color nat)
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Typed definitions
@@ -156,12 +155,11 @@
   (+ 1 d))
 
 ; A type with a quantified predicate: no guard.
-(definez pick (a (subset-of (omega)) x (elem a)) :nat
-  x
-  :function-contract-hints (("Goal" :in-theory (enable elemp))
-                            (witness x)))
+(definez nat-set-insert (n :nat s :nat-set) :nat-set
+  (insert n s)
+  :function-contract-hints ((quant::inst?)))
 
-(acl2::assert! (equal (acl2::guard 'pick nil (w state)) acl2::*t*))
+(acl2::assert! (equal (acl2::guard 'nat-set-insert nil (w state)) acl2::*t*))
 
 ; Types that are not sets.
 (definez app (f :all x :all) :all
@@ -170,23 +168,12 @@
 (definez ord-succ (a :ordinal) :all
   (insert a a))
 
-; A set only under a hypothesis that may fail: s may be 0.
-(definez meet-elt (s (subset-of (powerset (omega))) x (in-all s)) :all
-  x)
-
-; :params, for zify: x comes first, and its type mentions a.
-(definez elem-succ (x (elem a) a (subset-of (omega))) :nat
-  (+ 1 x)
-  :params (a)
-  :function-contract-hints (("Goal" :in-theory (enable elemp))
-                            (witness x)))
-
-(acl2::must-fail
- (definez elem-succ2 (x (elem a) a (subset-of (omega))) :nat
-   (+ 1 x)))
-
+; Types are type names only (keywords), as in definec.
 (acl2::must-fail
  (definez bad-type (x :no-such-type) :nat x))
+
+(acl2::must-fail
+ (definez bad-type2 (x (subsetof nat)) :nat x))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; The hook for :gen-set
@@ -202,12 +189,9 @@
 (acl2::assert! (equal (zdomain-dom 'nat-plus (w state))
                       '(cartesian (nat$type)
                                   (cartesian (nat$type) (singleton nil)))))
-(acl2::assert! (equal (zdomain-dom 'pick (w state))
-                      '(union (zimg a (subset-of$type (omega))
-                                    (zimg tl (cartesian (elem$type a)
-                                                        (singleton nil))
-                                          (cons a tl))))))
-(acl2::assert! (equal (zdomain-dom 'elem-succ (w state)) '(elem$type a)))
+(acl2::assert! (equal (zdomain-dom 'nat-set-insert (w state))
+                      '(cartesian (nat$type)
+                                  (cartesian (nat-set$type) (singleton nil)))))
 (acl2::assert! (eq (zdomain-dom 'app (w state)) :error))
 (acl2::assert! (eq (zdomain-dom 'ord-succ (w state)) :error))
 (acl2::assert! (eq (zdomain-dom 'nlist-len (w state)) :error))
@@ -216,21 +200,17 @@
 (show-zdomain nat-inc)
 (show-zdomain swap)
 (show-zdomain nat-plus)
-(show-zdomain nat-plus :params (m))
-(show-zdomain pick)
-(show-zdomain meet-elt)
-(show-zdomain elem-succ)
 
 ; What :gen-set would do with the answer: define the graph from :graph.
 
-(defmacro defgraph (name fn &key (key ':graph) (gen-in 't))
+(defmacro defgraph (name fn)
   `(make-event
     (mv-let (m info)
       (zdomain ',fn (w state))
       (if m
           (er soft 'defgraph "~@0" m)
-        (value `(defunz ,',name () ,(cdr (assoc-eq ,key info))
-                  ,@(and ,gen-in '(:gen-in t))))))))
+        (value `(defunz ,',name () ,(cdr (assoc-eq :graph info))
+                  :gen-in t))))))
 
 (defgraph nat-inc$graph nat-inc)
 
@@ -241,8 +221,6 @@
 
 (defgraph nat-plus$graph nat-plus)
 
-(defgraph pick$dom pick :key :dom)
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; The table guards reject unjustified entries
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -250,8 +228,8 @@
 ; A set without its theorem.
 (acl2::must-fail
  (table ztype-table 'nlist2
-        '((:predicate . nlistp) (:formals x) (:is-set . t)
-          (:type-fn . nlist2$type) (:hyps) (:props))))
+        '((:predicate . nlistp) (:is-set . t) (:type-fn . nlist2$type)
+          (:props))))
 
 ; Right names, wrong formula.
 (defun ordinal3$type () 0)
@@ -261,22 +239,20 @@
 
 (acl2::must-fail
  (table ztype-table 'ordinal3
-        '((:predicate . ordinalp) (:formals x) (:is-set . t)
-          (:type-fn . ordinal3$type) (:hyps) (:props))))
-
-; Dropping the hypotheses of a conditional set.
-(acl2::must-fail
- (table ztype-table 'in-all2
-        '((:predicate . in-allp) (:formals x s) (:is-set . t)
-          (:type-fn . in-all$type) (:hyps) (:props))))
+        '((:predicate . ordinalp) (:is-set . t) (:type-fn . ordinal3$type)
+          (:props))))
 
 ; A contract that was not proved, or for other types.
 (acl2::must-fail
  (table zsig-table 'app
-        '((:formals f x) (:types (all) (all)) (:params) (:ret . nat)
+        '((:formals f x) (:types (all) (all)) (:ret . nat)
           (:contract . app-contract))))
 
 (acl2::must-fail
  (table zsig-table 'nat-inc
-        '((:formals n) (:types (bool)) (:params) (:ret . nat)
+        '((:formals n) (:types (bool)) (:ret . nat)
           (:contract . nat-inc-contract))))
+
+; Weakening is fine: nat-inc with result type all.
+(table zsig-table 'nat-inc
+       '((:formals n) (:types (nat)) (:ret . all) (:contract)))
