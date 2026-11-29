@@ -118,36 +118,75 @@
 
 (in-theory (disable ztriple))
 
-;;; Every ACL2 object is in V_omega.  An atom x is (k-as-ztriple x) for its
-;;; kind k; with the identity rules disabled, that unfolds into ztriples.
+;;; Every ACL2 object is in V_omega, kind by kind, as in Matt's base.lisp: an
+;;; atom x of a kind k is (k-as-ztriple x), so a lemma puts (k-as-ztriple x)
+;;; in V_omega, and the theorem for x follows by the identity rule of k.  The
+;;; identity rules are disabled here, so that the ztriple forms stay.
 
-(encapsulate
-  ()
-  (local (in-theory (disable negative-int-as-ztriple-identity
-                             character-as-ztriple-identity)))
+(in-theory (disable negative-int-as-ztriple-identity
+                    integer-as-ztriple-identity
+                    ratio-as-ztriple-identity
+                    rational-as-ztriple-identity
+                    complex-as-ztriple-identity
+                    character-as-ztriple-identity
+                    string-as-ztriple-identity
+                    symbol-as-ztriple-identity))
 
-  (local (defthmz v-omega-ztriples-1
-           (and (implies (and (integerp x) (< x 0))
-                         (in (negative-int-as-ztriple x) (v-omega)))
-                (implies (characterp x)
-                         (in (character-as-ztriple x) (v-omega))))
-           :rule-classes nil))
+(defthmz v-omega-integer-lemma
+  (implies (and (integerp x) (< x 0))
+           (in (negative-int-as-ztriple x) (v-omega)))
+  :rule-classes nil)
 
-  (defthmz v-omega-integer
-    (implies (integerp x)
-             (in x (v-omega)))
-    :hints (("Goal" :use v-omega-ztriples-1
-                    :cases ((< x 0))
-                    :in-theory (e/d (negative-int-as-ztriple-identity)
-                                    (negative-int-as-ztriple)))))
+(defthmz v-omega-integer
+  (implies (integerp x)
+           (in x (v-omega)))
+  :hints (("Goal" :use v-omega-integer-lemma
+                  :cases ((< x 0))
+                  :in-theory (e/d (negative-int-as-ztriple-identity)
+                                  (negative-int-as-ztriple)))))
 
-  (defthmz v-omega-character
-    (implies (characterp x)
-             (in x (v-omega)))
-    :hints (("Goal" :use v-omega-ztriples-1
-                    :in-theory (e/d (character-as-ztriple-identity)
-                                    (character-as-ztriple)))))
-) ; end of encapsulate
+(defthmz v-omega-rational-lemma
+  (implies (and (rationalp x) (not (integerp x)))
+           (in (ratio-as-ztriple x) (v-omega)))
+  :rule-classes nil)
+
+(defthmz v-omega-rational
+  (implies (rationalp x)
+           (in x (v-omega)))
+  :hints (("Goal" :use v-omega-rational-lemma
+                  :cases ((integerp x))
+                  :in-theory (e/d (ratio-as-ztriple-identity)
+                                  (ratio-as-ztriple)))))
+
+(defthmz v-omega-complex-lemma
+  (implies (and (complex-rationalp x) (not (rationalp x)))
+           (in (complex-as-ztriple x) (v-omega)))
+  :rule-classes nil)
+
+(defthmz v-omega-complex
+  (implies (complex-rationalp x)
+           (in x (v-omega)))
+  :hints (("Goal" :use v-omega-complex-lemma
+                  :cases ((rationalp x))
+                  :in-theory (e/d (complex-as-ztriple-identity)
+                                  (complex-as-ztriple)))))
+
+(defthmz v-omega-number
+  (implies (acl2-numberp x)
+           (in x (v-omega)))
+  :hints (("Goal" :cases ((rationalp x)))))
+
+(defthmz v-omega-character-lemma
+  (implies (characterp x)
+           (in (character-as-ztriple x) (v-omega)))
+  :rule-classes nil)
+
+(defthmz v-omega-character
+  (implies (characterp x)
+           (in x (v-omega)))
+  :hints (("Goal" :use v-omega-character-lemma
+                  :in-theory (e/d (character-as-ztriple-identity)
+                                  (character-as-ztriple)))))
 
 (defthm char-listp0-make-listp0
   (implies (character-listp x)
@@ -157,48 +196,40 @@
   (implies (char-listp0 x)
            (in x (v-omega))))
 
+(defthmz v-omega-string-lemma
+  (implies (stringp x)
+           (in (string-as-ztriple x) (v-omega)))
+  :rule-classes nil)
+
+(defthmz v-omega-string
+  (implies (stringp x)
+           (in x (v-omega)))
+  :hints (("Goal" :use v-omega-string-lemma
+                  :in-theory (e/d (string-as-ztriple-identity)
+                                  (string-as-ztriple)))))
+
+(defthmz v-omega-symbol-lemma
+  (implies (symbolp x)
+           (in (symbol-as-ztriple x) (v-omega)))
+  :rule-classes nil)
+
+(defthmz v-omega-symbol
+  (implies (symbolp x)
+           (in x (v-omega)))
+  :hints (("Goal" :use v-omega-symbol-lemma
+                  :in-theory (e/d (symbol-as-ztriple-identity)
+                                  (symbol-as-ztriple)))))
+
+(defthmz v-omega-atom
+  (implies (and (atom x) (not (bad-atom x)))
+           (in x (v-omega)))
+  :hints (("Goal" :in-theory (enable bad-atom))))
+
 (defun acl2p (x)
   (declare (xargs :guard t))
   (cond ((consp x) (and (acl2p (car x))
                         (acl2p (cdr x))))
         (t (not (bad-atom x)))))
-
-(encapsulate
-  ()
-  (local (in-theory (disable integer-as-ztriple-identity
-                             rational-as-ztriple-identity
-                             ratio-as-ztriple-identity
-                             complex-as-ztriple-identity
-                             string-as-ztriple-identity
-                             symbol-as-ztriple-identity)))
-
-  (local (defthmz v-omega-ztriples-2
-           (and (implies (and (rationalp x) (not (integerp x)))
-                         (in (ratio-as-ztriple x) (v-omega)))
-                (implies (and (complex-rationalp x) (not (rationalp x)))
-                         (in (complex-as-ztriple x) (v-omega)))
-                (implies (stringp x)
-                         (in (string-as-ztriple x) (v-omega)))
-                (implies (symbolp x)
-                         (in (symbol-as-ztriple x) (v-omega))))
-           :rule-classes nil))
-
-  (defthmz v-omega-atom
-    (implies (and (atom x) (not (bad-atom x)))
-             (in x (v-omega)))
-    :hints (("Goal" :use v-omega-ztriples-2
-                    :cases ((integerp x) (and (rationalp x) (not (integerp x)))
-                            (complex-rationalp x) (characterp x) (stringp x)
-                            (symbolp x))
-                    :in-theory (e/d (bad-atom ratio-as-ztriple-identity
-                                              complex-as-ztriple-identity
-                                              string-as-ztriple-identity
-                                              symbol-as-ztriple-identity)
-                                    (ratio-as-ztriple complex-as-ztriple
-                                                      string-as-ztriple
-                                                      symbol-as-ztriple)))))
-
-) ; end of encapsulate
 
 (defthmz v-omega-acl2p
   (implies (acl2p x)
