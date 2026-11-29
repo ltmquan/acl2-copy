@@ -976,12 +976,39 @@
   (and (f-boundp-global 'zqr-rewrite-hints state)
        (cadr (assoc-keyword key (f-get-global 'zqr-rewrite-hints state)))))
 
+(defun zqr-goal-rrec (hyps ens ctx state)
+
+; The record of rewrite$ for hyps, as rewrite$ makes it (make-rrec), but with
+; the enabled structure ens of the goal, so that rewriting uses the goal's
+; theory.
+
+  (declare (xargs :mode :program :stobjs state))
+  (er-let* ((rrec (acl2::make-rrec hyps nil nil ctx (w state) state)))
+    (value (acl2::change acl2::rewrite$-record rrec
+                         :rcnst
+                         (acl2::change acl2::rewrite-constant
+                                       (acl2::access acl2::rewrite$-record rrec
+                                                     :rcnst)
+                                       :current-enabled-structure ens)))))
+
 (defun zqr-rewrite-body (tbody hyps ctx state)
   (declare (xargs :mode :program :stobjs state))
   ; An error (for example, contradictory hypotheses, when the goal is about
-  ; to be proved anyway) leaves the body as it is, without output.
+  ; to be proved anyway) leaves the body as it is, without output.  In a
+  ; hint, the goal's theory is used (zqr-goal-ens); in gen-in, its rewrite
+  ; hints (zqr-rewrite-hint).
   (mv-let (erp val state)
     (with-output! :off (error)
+      (if (and (f-boundp-global 'zqr-goal-ens state)
+               (f-get-global 'zqr-goal-ens state))
+          (er-let* ((rrec (zqr-goal-rrec hyps
+                                         (f-get-global 'zqr-goal-ens state)
+                                         ctx state)))
+            (acl2::rewrite$ tbody
+                            :equiv 'iff
+                            :prove-forced-assumptions nil
+                            :ctx ctx
+                            :rrec rrec))
       (acl2::rewrite$ tbody
                       :hyps hyps
                       :equiv 'iff
@@ -996,7 +1023,7 @@
                       :no-thanks (zqr-rewrite-hint :no-thanks state)
                       :nonlinearp (zqr-rewrite-hint :nonlinearp state)
                       :rw-cache-state (zqr-rewrite-hint :rw-cache-state
-                                                        state)))
+                                                        state))))
     (value (zqr-normalize (if erp tbody (car val))))))
 
 (defun zqr-hyp-p (prop hyps)
@@ -1665,11 +1692,11 @@
       nil
     (cons (zqr-log-entry (car pairs)) (zqr-log-entries (cdr pairs)))))
 
-(defun zqr-computed (mode laws rh pending seen depth rounds clause stable
+(defun zqr-computed (mode laws pspv pending seen depth rounds clause stable
                           world ctx state)
 
-; Rh are rewrite hints (see zqr-rewrite-hint) for the rewriting inside
-; quantifiers.  Mode is :main (plan at stable goals), :eager (plan now, once, then :main),
+; Pspv is the goal's: the rewriting inside quantifiers uses its theory (see
+; zqr-rewrite-body).  Mode is :main (plan at stable goals), :eager (plan now, once, then :main),
 ; (:beta . terms) or (:gen . terms) (the steps of a justification goal).
 ;
 ; Termination: depth bounds the nesting of justification goals, and rounds
@@ -1689,13 +1716,13 @@
   (cond
    ((and (consp mode) (eq (car mode) :beta))
     (value `(:computed-hint-replacement
-             ((zqr-computed '(:gen . ,(cdr mode)) ',laws ',rh nil ',seen ',depth
+             ((zqr-computed '(:gen . ,(cdr mode)) ',laws pspv nil ',seen ',depth
                             ',rounds clause stable-under-simplificationp world
                             ctx state))
              :clause-processor (zqr-beta-cp clause))))
    ((and (consp mode) (eq (car mode) :gen))
     (value `(:computed-hint-replacement
-             ((zqr-computed :eager ',laws ',rh nil ',seen ',depth ',rounds clause
+             ((zqr-computed :eager ',laws pspv nil ',seen ',depth ',rounds clause
                             stable-under-simplificationp world ctx state))
              :clause-processor
              (acl2::generalize-termlist-cp clause '(,(cdr mode) zqw)))))
@@ -1703,7 +1730,7 @@
     (mv-let (kw gen)
       (zqr-justification (zqr-find-pending (car clause) pending) world)
       (value `(:computed-hint-replacement
-               ((zqr-computed '(:beta . ,gen) ',laws ',rh nil
+               ((zqr-computed '(:beta . ,gen) ',laws pspv nil
                               ',(list* (nth 0 (zqr-find-pending (car clause)
                                                                 pending))
                                        (nth 1 (zqr-find-pending (car clause)
@@ -1718,7 +1745,11 @@
    (t
     (let ((names (zqr-binder-names world)))
       (er-let* ((r (state-global-let*
-                    ((zqr-rewrite-hints rh))
+                    ((zqr-goal-ens
+                      (acl2::access acl2::rewrite-constant
+                                    (acl2::access acl2::prove-spec-var pspv
+                                                  :rewrite-constant)
+                                    :current-enabled-structure)))
                     (zqr-plan-clause (zqr-calls-lst clause names nil) clause
                                      laws seen (eql depth *zqr-depth*) depth
                                      names ctx world state))))
@@ -1736,7 +1767,7 @@
            (cond
             (pairs
              `(:computed-hint-replacement
-               ((zqr-computed :main ',laws ',rh ',pairs
+               ((zqr-computed :main ',laws pspv ',pairs
                               ',(append (strip-cadrs pairs)
                                         (and (< depth *zqr-depth*)
                                              (strip-cars pairs))
@@ -1749,21 +1780,20 @@
             ((eq mode :eager)
              ; Nothing to replace now: continue as :main.
              `(:computed-hint-replacement
-               ((zqr-computed :main ',laws ',rh nil ',seen ',depth ',rounds clause
+               ((zqr-computed :main ',laws pspv nil ',seen ',depth ',rounds clause
                               stable-under-simplificationp world ctx state))
                :no-op t))
             (t nil)))))))))
 
 (defconst *zqr-laws* '(:one-point :pair-split :merge))
 
-(defmacro quant-rewrite (&key (laws 't) rewrite-hints)
+(defmacro quant-rewrite (&key (laws 't))
 
 ; (quant-rewrite) in a list of hints rewrites inside quantifiers and
-; set-builders, with the laws; (quant-rewrite :laws nil) rewrites pointwise
-; only.  Rewrite-hints, a keyword list such as (:in-theory (disable f)), are
-; for that rewriting (the keywords of rewrite$).
+; set-builders, with the laws, in the theory of the goal; (quant-rewrite :laws
+; nil) rewrites pointwise only.
 
-  `(zqr-computed :main ,(if laws '*zqr-laws* nil) ',rewrite-hints nil nil
+  `(zqr-computed :main ,(if laws '*zqr-laws* nil) pspv nil nil
                  *zqr-depth*
                  *zqr-rounds* clause stable-under-simplificationp world ctx
                  state))
@@ -2007,7 +2037,7 @@
            `(defthmz ,rule-name
               (equal (in ,x (,name ,@(acl2::formals name wrld)))
                      ,(zqr-untranslate m wrld))
-              :hints (,@hints (quant-rewrite :rewrite-hints ,kws)))))))))))
+              :hints (,@hints (quant-rewrite)))))))))))
 
 (defmacro gen-in (name &key rule-name hints)
 
