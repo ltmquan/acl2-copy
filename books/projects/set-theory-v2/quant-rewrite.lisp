@@ -54,9 +54,9 @@
 ;
 ; Then the verified clause processor generalize-termlist-cp
 ; (clause-processors/generalize) replaces the calls and the witnesses by fresh
-; variables, and coi's -by-multiplicity rules are disabled, so what is left is
-; about the bodies at the witnesses.  The hint stays active in that goal: the
-; inner calls of nested quantifiers and set-builders appear there, at the
+; variables, so what is left is about the bodies at the witnesses.  The hint
+; stays active in that goal: the inner calls of nested quantifiers and
+; set-builders appear there, at the
 ; witnesses, and are replaced and justified in the same way (up to
 ; *zqr-depth* levels).  What remains is proved by ACL2.
 ;
@@ -185,7 +185,7 @@
                 (list (nth 0 info) (nth 1 info) (nth 2 info) tbody
                       (nth 3 info) (zq-witness-name fn (nth 6 val))))))))
 
-;;; Names that the code depends on, from defun-sk, coi and base.lisp, all
+;;; Names that the code depends on, from defun-sk and base.lisp, all
 ;;; here:
 ;;;
 ;;;   - the Skolem witness of a quantified function, zq-witness-name in
@@ -194,8 +194,6 @@
 ;;;     values (as defun-sk does: mv-nth of the witness);
 ;;;   - the -suff/-necc theorem, recorded in zq-table (nth 3 of
 ;;;     zq-quant-info-1);
-;;;   - coi's rule fn-BY-MULTIPLICITY (def::un-skd), which rewrites a call in
-;;;     a conclusion to its body at a hidden witness;
 ;;;   - for a set-builder fn, its prop fn$PROP, and for an image fn its exists
 ;;;     zimg-exists-name (base.lisp).
 
@@ -216,10 +214,6 @@
     (if (null (cdr bound))
         (list w)
       (zqr-mv-nths 0 (len bound) w))))
-
-(defun zqr-by-multiplicity-name (fn)
-  (declare (xargs :mode :program))
-  (acl2::add-suffix fn "-BY-MULTIPLICITY"))
 
 (defun zqr-prop-name (fn)
   (declare (xargs :mode :program))
@@ -1527,20 +1521,6 @@
                       (car rest))
                 (cdr rest)))))))
 
-(defun zqr-by-multiplicity-runes (names wrld)
-
-; Coi's rules that rewrite a quantifier call in a conclusion to its body at a
-; hidden witness.  They are disabled in justification goals, where the calls
-; must stay for the hint.
-
-  (declare (xargs :mode :program))
-  (cond ((endp names) nil)
-        ((getpropc (zqr-by-multiplicity-name (car names))
-                   'acl2::theorem nil wrld)
-         (cons (zqr-by-multiplicity-name (car names))
-               (zqr-by-multiplicity-runes (cdr names) wrld)))
-        (t (zqr-by-multiplicity-runes (cdr names) wrld))))
-
 (defun zqr-or-case-uses (cases info call x-alist wrld)
 
 ; For the cases of an or-split (see zqr-or-case): for a :const case, the
@@ -1572,36 +1552,29 @@
                 (list* ci (cons (nth 5 info-i) (cdr ci))
                        (append (cdr ex) (cdr rest)))))))))
 
-(defun zqr-goal-theory (ens off wrld)
+(defun zqr-goal-theory (ens wrld)
 
-; The runes enabled in ens, the goal's enabled structure, except the rewrite
-; rules of the theorems named in off, as a quoted theory.  An :in-theory hint
+; The runes enabled in ens, the goal's enabled structure, as a quoted theory.  An :in-theory hint
 ; such as (disable ...) is relative to the world's theory, not the goal's (see
 ; :DOC hints), so it would undo the goal's own :in-theory.
 
   (declare (xargs :mode :program))
   (list 'quote
         (acl2::loop$ for r in (acl2::universal-theory-fn :here wrld)
-                     when (and (acl2::enabled-runep r ens wrld)
-                               (not (and (eq (car r) :rewrite)
-                                         (member-eq (cadr r) off))))
+                     when (acl2::enabled-runep r ens wrld)
                      collect r)))
 
 (defun zqr-justification (pair ens wrld)
 
 ; Returns (mv hint-keywords generalize-terms) for the goal
 ; (implies (not (equal call new)) clause).  Ens is the goal's enabled
-; structure: the justification is proved in the goal's theory, without the
-; by-multiplicity rules.
+; structure: the justification is proved in the goal's theory.
 
   (declare (xargs :mode :program))
   (let* ((call (nth 0 pair))
          (new (nth 1 pair))
          (kind (nth 2 pair))
-         (off (zqr-by-multiplicity-runes
-               (zqr-binder-names-q (table-alist 'zq-table wrld))
-               wrld))
-         (theory (zqr-goal-theory ens off wrld)))
+         (theory (zqr-goal-theory ens wrld)))
     (cond
      ((eq kind :set)
       ; Extensionality, and subset in both directions at its witnesses.
@@ -1855,6 +1828,102 @@
 ;;; later theorem; (disable-quant-rewrite) undoes it.  They are events: use
 ;;; (local (enable-quant-rewrite)) in a book so that books including it are
 ;;; not affected.
+
+;;; The skolemize hint.  (skolemize), in a list of hints, unfolds the
+;;; quantifiers of a stable goal that unfold without choosing a term: a
+;;; forall that is the conclusion (a positive literal) and an exists that is a
+;;; hypothesis (a negated literal).  Each becomes its body at its Skolem
+;;; witness, by :expand of its definition: introduction of the forall and
+;;; elimination of the exists.  The witness terms are then generalized to
+;;; fresh variables (sk0, sk1, ...), so that an equation about one can be
+;;; substituted.  The other two directions, using a forall and proving an
+;;; exists, need terms: see witness.  The hint stays in effect for the
+;;; subgoals, since unfolding may expose more quantifiers (subset inside
+;;; transitive, say); a call is expanded once.
+
+(defun zq-skolemize-calls (clause alist done)
+
+; The calls in clause that skolemize unfolds, not in done.
+
+  (declare (xargs :mode :program))
+  (if (endp clause)
+      nil
+    (let* ((lit (car clause))
+           (neg (and (consp lit) (eq (car lit) 'not)))
+           (call (if neg (cadr lit) lit))
+           (info (and (consp call)
+                      (symbolp (car call))
+                      (zq-quant-info-1 (car call) alist)))
+           (rest (zq-skolemize-calls (cdr clause) alist done)))
+      (if (and info
+               (eq (nth 1 info) (if neg 'exists 'forall))
+               (not (member-equal call done))
+               (not (member-equal call rest)))
+          (cons call rest)
+        rest))))
+
+(defun zq-witness-calls (calls alist)
+
+; The witness terms (name-witness . args) of the quantifier calls that
+; skolemize expanded.  Only these are generalized: other Skolem functions,
+; such as name$type of a type that is a set, are objects of the theory.
+
+  (declare (xargs :mode :program))
+  (if (endp calls)
+      nil
+    (let ((entry (zqr-entry (car (car calls)) alist)))
+      (if entry
+          (cons (cons (zq-witness-name (car (car calls)) (nth 6 entry))
+                      (cdr (car calls)))
+                (zq-witness-calls (cdr calls) alist))
+        (zq-witness-calls (cdr calls) alist)))))
+
+(mutual-recursion
+ (defun zq-witness-terms (x wcalls acc)
+
+; The terms in x that are one of the witness terms wcalls, or a component
+; (mv-nth k w) of one, for several bound variables.
+
+   (declare (xargs :mode :program))
+   (cond ((or (atom x) (eq (car x) 'quote)) acc)
+         ((and (member-eq (car x) '(mv-nth acl2::val))
+               (consp (cdr x))
+               (consp (cddr x))
+               (member-equal (caddr x) wcalls))
+          (if (member-equal x acc) acc (cons x acc)))
+         ((member-equal x wcalls)
+          (if (member-equal x acc) acc (cons x acc)))
+         (t (zq-witness-terms-lst (cdr x) wcalls acc))))
+ (defun zq-witness-terms-lst (x wcalls acc)
+   (declare (xargs :mode :program))
+   (if (endp x)
+       acc
+     (zq-witness-terms-lst (cdr x) wcalls
+                           (zq-witness-terms (car x) wcalls acc)))))
+
+(defun zq-skolemize-computed (done clause stable world)
+  (declare (xargs :mode :program))
+  (let* ((alist (table-alist 'zq-table world))
+         (terms (zq-witness-terms-lst clause (zq-witness-calls done alist)
+                                      nil)))
+    (cond
+     (terms
+      ; Generalize the witness terms first.
+      `(:computed-hint-replacement
+        ((zq-skolemize-computed ',done clause stable-under-simplificationp
+                                world))
+        :clause-processor (acl2::generalize-termlist-cp clause
+                                                        '(,terms sk))))
+     ((not stable) nil)
+     (t (let ((calls (zq-skolemize-calls clause alist done)))
+          (and calls
+               `(:computed-hint-replacement
+                 ((zq-skolemize-computed ',(append calls done) clause
+                                         stable-under-simplificationp world))
+                 :expand ,calls)))))))
+
+(defmacro skolemize ()
+  '(zq-skolemize-computed nil clause stable-under-simplificationp world))
 
 (defmacro enable-quant-rewrite ()
   '(add-default-hints '((quant-rewrite))))

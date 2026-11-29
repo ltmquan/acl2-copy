@@ -33,7 +33,7 @@
 (defthmz subset-v-1-
   (implies (posp n)
            (subset (v (+ -1 n)) (v n)))
-  :hints (("Goal" :in-theory (enable v))))
+  :hints ((skolemize) ("Goal" :in-theory (enable v))))
 
 (defthmz subset-v-monotone
   (implies (and (natp i) (natp j) (<= i j))
@@ -52,12 +52,12 @@
 (defthmz v-pair
   (implies (and (natp k) (in x (v k)) (in y (v k)))
            (in (pair x y) (v (+ 1 k))))
-  :hints (("Goal" :in-theory (enable v))))
+  :hints ((skolemize) ("Goal" :in-theory (enable v))))
 
 (defthmz v-union2
   (implies (and (natp k) (in x (v k)) (in y (v k)))
            (in (union2 x y) (v k)))
-  :hints (("Goal" :in-theory (enable v))))
+  :hints ((skolemize) ("Goal" :in-theory (enable v))))
 
 (defthmz v-omega-p-pair
   (implies (and (natp i) (natp j) (in x (v i)) (in y (v j)))
@@ -71,11 +71,13 @@
 
 (defthmz v-omega-pair
   (implies (and (in x (v-omega)) (in y (v-omega)))
-           (in (pair x y) (v-omega))))
+           (in (pair x y) (v-omega)))
+  :hints ((skolemize)))
 
 (defthmz v-omega-union2
   (implies (and (in x (v-omega)) (in y (v-omega)))
-           (in (union2 x y) (v-omega))))
+           (in (union2 x y) (v-omega)))
+  :hints ((skolemize)))
 
 (defthmz v-omega-0
   (in 0 (v-omega))

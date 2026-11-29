@@ -64,7 +64,7 @@
 (defthmz zify-g-funp
   (implies (zify-g-prop)
            (funp (zify-g-graph)))
-  :hints (("Goal" :in-theory (enable funp relationp))))
+  :hints ((skolemize) ("Goal" :in-theory (enable funp relationp))))
 
 (defthmz zify-g-in-dom
   (implies (and (zify-g-prop)
@@ -76,12 +76,12 @@
 (defthmz zify-g-dom-subset
   (implies (zify-g-prop)
            (subset (dom (zify-g-graph)) (zify-g-dom)))
-  :hints (("Goal" :in-theory (enable dom$in))))
+  :hints ((skolemize) ("Goal" :in-theory (enable dom$in))))
 
 (defthmz zify-g-subset-dom
   (implies (zify-g-prop)
            (subset (zify-g-dom) (dom (zify-g-graph))))
-  :hints (("Goal" :in-theory (disable dom$in))))
+  :hints ((skolemize) ("Goal" :in-theory (disable dom$in))))
 
 (defthmz zify-g-dom-is
   (implies (zify-g-prop)
@@ -116,7 +116,7 @@
   (implies (and (zify-g-ran-prop)
                 (zify-g-prop))
            (subset (ran (zify-g-graph)) (zify-g-ran)))
-  :hints (("Goal" :in-theory (enable ran$in))))
+  :hints ((skolemize) ("Goal" :in-theory (enable ran$in))))
 
 ;;; The macro
 

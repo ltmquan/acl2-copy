@@ -430,8 +430,7 @@
 (defun defunz-events (name args dcls body opts disable ctx state)
 
 ; If body is a quantifier at the top (with or without quantifiers inside it),
-; name itself is the defun-sk (with def::un-skd, so it is registered with
-; coi), the quantifiers inside are elaborated into generated functions as
+; name itself is the defun-sk, the quantifiers inside are elaborated into generated functions as
 ; usual, and name is entered in zq-table.  If its
 ; formula is already there, for an earlier function, name replaces that
 ; function in the table, with a warning: later quantifiers with that formula

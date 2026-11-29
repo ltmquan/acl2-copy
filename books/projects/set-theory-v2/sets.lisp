@@ -12,7 +12,7 @@
 (defthmz in-union2
   (equal (in x (union2 a b))
          (or (in x a) (in x b)))
-  :hints ((witness a b)))
+  :hints ((witness a b) (skolemize)))
 
 (in-theory (disable union2))
 
@@ -37,7 +37,7 @@
   (equal (in x (inter s))
          (and (not (equal s 0))
               (forall y (implies (in y s) (in x y)))))
-  :hints ((witness (min-in s))))
+  :hints ((witness (min-in s)) (skolemize)))
 
 (in-theory (disable inter))
 
@@ -54,10 +54,12 @@
 (in-theory (disable diff))
 
 (defthmz subset-0
-  (subset 0 x))
+  (subset 0 x)
+  :hints ((skolemize)))
 
 (defthmz subset-reflexive
-  (subset x x))
+  (subset x x)
+  :hints ((skolemize)))
 
 (defthmz in-subset
   (implies (and (subset x y) (in a x))
@@ -67,8 +69,10 @@
 (defthmz subset-transitive
   (implies (and (subset x y) (subset y z))
            (subset x z))
-  :rule-classes (:rewrite :forward-chaining))
+  :rule-classes (:rewrite :forward-chaining)
+  :hints ((skolemize)))
 
 (defthmz subset-powerset
   (implies (subset x y)
-           (subset (powerset x) (powerset y))))
+           (subset (powerset x) (powerset y)))
+  :hints ((skolemize)))

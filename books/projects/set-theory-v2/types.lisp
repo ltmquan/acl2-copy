@@ -393,7 +393,7 @@
       (defthmz-with-props
        ,wterms ,props defthmz ,holds
        (,is-set)
-       ,@(and hints `(:hints ,hints)))
+       :hints (,@hints (skolemize)))
       (defthmz-with-props
        ,wterms ,props defthmz ,type-in
        (equal (in x (,type-fn)) (,pred x))
@@ -854,9 +854,11 @@
   `(zq-make-event
     (value
      (list 'defthmz ',contract ',formula
-           :hints (or ',hints
-                      (and (getpropc ',name 'acl2::recursivep nil (w state))
-                           '(("Goal" :induct (,name ,@vars)))))
+           :hints (append
+                   (or ',hints
+                       (and (getpropc ',name 'acl2::recursivep nil (w state))
+                            '(("Goal" :induct (,name ,@vars)))))
+                   '((skolemize)))
            :rule-classes '((:rewrite :backchain-limit-lst 3)
                            (:forward-chaining
                             :trigger-terms ((,name ,@vars))))))))

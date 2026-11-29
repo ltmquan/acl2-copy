@@ -39,7 +39,7 @@
                   (and (consp p)
                        (in (car p) (dom f))
                        (equal (cdr p) (apply f (car p))))))
-  :hints (("Goal" :in-theory (enable dom$in))
+  :hints ((skolemize) ("Goal" :in-theory (enable dom$in))
           (witness (:tuple (car p)
                            (cdr p)
                            (apply f (car p)))

@@ -25,37 +25,28 @@
 ; a later quantifier with the same formula becomes a call of it.  The table
 ; guard checks every entry against the event that introduced its function.
 ;
-; The generated functions are introduced with def::un-skd from
-; coi/quantification: a defun-sk, disabled, with coi's rules and registration,
-; so that the hints quant::inst? and quant::skosimp can instantiate and
-; skolemize them automatically.
+; The generated functions are introduced with defun-sk, with the definition
+; and the -necc/-suff theorem disabled.  To prove a forall, or to use an
+; exists hypothesis, expand the call (:expand); to use a forall or prove an
+; exists, instantiate its -necc/-suff theorem (the witness hint).
 ;
 ; In proof output, calls of generated functions are printed as the quantified
 ; formulas they stand for (see "Display" below), so zq$n is normally not seen
 ; in goals and checkpoints.  The names do still appear in a few places, since
 ; zq$n are real functions and only the printing of terms is changed:
 ;
-;   - in the output of coi's hints during a proof, for example
-;       Instantiable Formula In Goal:
-;          ZQ$1 : (EXISTS (Y) (AND (IN A Y) (IN Y X)))
-;       Computed Hint: (:USE (:INSTANCE ZQ$1-SUFF ...))
-;     (the first shows the formula next to the name);
-;   - in the summary of a proof, under Rules (for example
-;     (:REWRITE ZQ$1-BY-MULTIPLICITY)) and Hint-events (for example
+;   - in the summary of a proof, under Hint-events (for example
 ;     (:USE ZQ$1-SUFF));
 ;   - in values that ACL2 prints as data rather than as terms, for example the
 ;     result of (acl2::formula 'in-union nil (w state)), and in :pe of a
 ;     generated function;
 ;   - in the events that defunz, defthmz, defthmdz and thmz print when they
-;     run, which
-;     include the def::un-skd for each new zq$n.
+;     run, which include the defun-sk for each new zq$n.
 ;
 ; Each zq$n is a defun-sk for one quantified formula; :pe zq$n shows it, and
 ; zq-table and zq-display-table record which formula it stands for.
 
 (in-package "ZF")
-
-(include-book "coi/quantification/quantification" :dir :system)
 
 ;;; Recognizing quantifiers
 
@@ -318,14 +309,12 @@
 ;;;   - key is the canonical key of the formula (kind bvars body) with
 ;;;     arguments args, recomputed here from the translation of body, and
 ;;;   - the event that introduced name-witness is exactly the encapsulate that
-;;;     (def::un-skd name args (kind bvars body) :witness-dcls dcls) produces
-;;;     through defun-sk.
+;;;     the defun-sk of defunz (zq-defun-sk-rest) produces.
 ;;;     That encapsulate defines name and proves its -suff (or -necc) theorem,
 ;;;     so name means exactly that formula.
 ;;;
 ;;; So no entry can map a quantified formula to a function that does not mean
-;;; it.  The comparison is with ACL2's own defun-sk-fn, given the keyword
-;;; arguments that def::un-skd passes to defun-sk.
+;;; it.  The comparison is with ACL2's own defun-sk-fn.
 
 (mutual-recursion
  (defun strip-with-output (x)
@@ -380,24 +369,31 @@
   (declare (xargs :mode :program))
   (and val (list key val)))
 
-(defun zq-witness-event (name args kind bvars body dcls opts)
+(defun zq-thm-name (name kind opts)
+  (declare (xargs :mode :program))
+  (or (zq-option :thm-name opts)
+      (acl2::add-suffix name (if (eq kind 'exists) "-SUFF" "-NECC"))))
 
-; The encapsulate introducing the witness of name that def::un-skd produces.
+(defun zq-defun-sk-rest (name kind bvars body dcls opts)
+
+; The arguments after name and args of the defun-sk that defunz submits.
 
   (declare (xargs :mode :program))
-  (let* ((witness (zq-witness-name name opts))
-         (thm (or (zq-option :thm-name opts)
-                  (acl2::add-suffix name (if (eq kind 'exists)
-                                             "-SUFF"
-                                           "-NECC"))))
-         (rest `(,@dcls (,kind ,bvars ,body)
-                        ,@(zq-rekey :quant-ok (zq-option :quant-ok opts))
-                        :skolem-name ,witness :thm-name ,thm
-                        ,@(zq-rekey :rewrite (zq-option :rewrite opts))
-                        ,@(zq-rekey :strengthen
-                                    (zq-option :strengthen opts)))))
+  `(,@dcls (,kind ,bvars ,body)
+           ,@(zq-rekey :quant-ok (zq-option :quant-ok opts))
+           :skolem-name ,(zq-witness-name name opts)
+           :thm-name ,(zq-thm-name name kind opts)
+           ,@(zq-rekey :rewrite (zq-option :rewrite opts))
+           ,@(zq-rekey :strengthen (zq-option :strengthen opts))))
+
+(defun zq-witness-event (name args kind bvars body dcls opts)
+
+; The encapsulate introducing the witness of name that defun-sk produces.
+
+  (declare (xargs :mode :program))
+  (let ((rest (zq-defun-sk-rest name kind bvars body dcls opts)))
     (find-witness-encapsulate
-     witness
+     (zq-witness-name name opts)
      (strip-with-output
       (acl2::defun-sk-fn `(defun-sk ,name ,args ,@rest) name args rest)))))
 
@@ -611,9 +607,13 @@
 
   (declare (xargs :mode :program))
   (let ((bvars (if (cdr bound) bound (car bound))))
-    `((def::un-skd ,name ,args (,kind ,bvars ,body-new)
-        ,@(and dcls `(:witness-dcls ,dcls))
-        ,@opts)
+    `((defun-sk ,name ,args
+        ,@(zq-defun-sk-rest name kind bvars body-new dcls opts))
+
+; As for the other definitions of defunz, the definition is disabled; so is
+; the -necc/-suff theorem, which the witness hint uses.
+
+      (in-theory (disable ,name ,(zq-thm-name name kind opts)))
       ,@(and verify-event (list verify-event))
       (table zq-table ',key
              '(,name ,args ,kind ,bvars ,body-new ,dcls
@@ -1291,3 +1291,4 @@
 
   `(zq-witness-computed ',ws nil clause stable-under-simplificationp world ctx
                         state))
+
