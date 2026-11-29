@@ -15,7 +15,7 @@
     (implies (in p r)
              (consp p))))
 
-(defthmdz in-relationp
+(defthmz in-relationp
   (implies (and (relationp r) (in x r))
            (consp x))
   :hints ((witness x))

@@ -43,19 +43,18 @@
           (witness (:tuple (car p)
                            (cdr p)
                            (apply f (car p)))
-                   p
                    (cdr p))))
 
 (in-theory (disable funp maps))
 
-(defun injectivep (f)
+(defun injective (f)
   (and (funp f) (funp (inverse f))))
 
-(in-theory (disable injectivep))
+(in-theory (disable injective))
 
-(defun bijectivep (f a b)
-  (and (injectivep f)
+(defun bijective (f a b)
+  (and (injective f)
        (equal (dom f) a)
        (equal (ran f) b)))
 
-(in-theory (disable bijectivep))
+(in-theory (disable bijective))

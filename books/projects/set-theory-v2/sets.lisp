@@ -18,17 +18,14 @@
 
 (defthmz in-singleton
   (equal (in a (singleton x))
-         (equal a x))
-  :hints (("Goal" :in-theory (enable singleton))))
+         (equal a x)))
 
 (defthmz singleton-not-0
-  (not (equal (singleton x) 0))
-  :hints (("Goal" :in-theory (enable singleton))))
+  (not (equal (singleton x) 0)))
 
 (defthmz in-insert
   (equal (in a (insert x s))
-         (or (equal a x) (in a s)))
-  :hints (("Goal" :in-theory (enable insert))))
+         (or (equal a x) (in a s))))
 
 (in-theory (disable singleton insert))
 
@@ -69,7 +66,8 @@
 
 (defthmz subset-transitive
   (implies (and (subset x y) (subset y z))
-           (subset x z)))
+           (subset x z))
+  :rule-classes (:rewrite :forward-chaining))
 
 (defthmz subset-powerset
   (implies (subset x y)

@@ -2,9 +2,6 @@
 
 (in-package "ZF")
 
-; Orders: total orders, order-preserving maps, isomorphism, least
-; elements and well-orders.
-
 (include-book "functions")
 
 (defunz transitive-on (a r)
@@ -51,22 +48,22 @@
 
 (defunz isomorphic (a r b s)
   (exists f
-    (and (bijectivep f a b)
+    (and (bijective f a b)
          (order-preserving f a r s))))
 
 (in-theory (disable isomorphic))
 
-(defunz leastp (x a r)
+(defunz least (x a r)
   (and (in x a)
        (forall y (implies (and (in y a) (not (equal x y)))
                           (in (cons x y) r)))))
 
-(in-theory (disable leastp))
+(in-theory (disable least))
 
 (defunz well-order-on (a r)
   (and (total-order-on a r)
        (forall b
          (implies (and (subset b a) (not (equal b 0)))
-                  (exists x (leastp x b r))))))
+                  (exists x (least x b r))))))
 
 (in-theory (disable well-order-on))
