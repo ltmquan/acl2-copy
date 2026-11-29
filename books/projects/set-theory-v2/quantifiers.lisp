@@ -727,6 +727,16 @@
 
 (table zq-settings :new-function :warn)
 
+; With (table zq-settings :verbose t), defunz, defthmz and the other macros
+; print all their output; otherwise only what matters (see zq-quiet in
+; base.lisp).
+
+(table zq-settings :verbose nil)
+
+(defun zq-verbose-p (wrld)
+  (declare (xargs :mode :program))
+  (cdr (assoc-eq :verbose (table-alist 'zq-settings wrld))))
+
 (defun zq-new-function-setting (wrld)
   (declare (xargs :mode :program))
   (let ((pair (assoc-eq :new-function (table-alist 'zq-settings wrld))))

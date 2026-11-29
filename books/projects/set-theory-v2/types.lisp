@@ -498,9 +498,7 @@
                   `((value-triple ',name)))))))))))))))
 
 (defmacro deftypez (name texp &rest opts)
-  `(make-event
-    (er-let* ((evs (deftypez-fn ',name ',texp ',opts 'deftypez state)))
-      (value (cons 'progn evs)))))
+  `(zq-quiet (deftypez-fn ',name ',texp ',opts 'deftypez state)))
 
 (defun register-typez-fn (name opts ctx state)
   (declare (xargs :mode :program :stobjs state))
@@ -537,9 +535,7 @@
                  `((value-triple ',name)))))))))
 
 (defmacro register-typez (name &rest opts)
-  `(make-event
-    (er-let* ((evs (register-typez-fn ',name ',opts 'register-typez state)))
-      (value (cons 'progn evs)))))
+  `(zq-quiet (register-typez-fn ',name ',opts 'register-typez state)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Subtypes and disjointness, as defdata-subtype and defdata-disjoint
@@ -744,9 +740,7 @@
                             :trigger-terms ((,name ,@vars))))))))
 
 (defmacro definez (name args ret &rest rest)
-  `(make-event
-    (er-let* ((evs (definez-fn ',name ',args ',ret ',rest 'definez state)))
-      (value (cons 'progn evs)))))
+  `(zq-quiet (definez-fn ',name ',args ',ret ',rest 'definez state)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; :gen-set: the graph of a typed function, by zify

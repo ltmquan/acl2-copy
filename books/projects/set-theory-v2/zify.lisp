@@ -372,9 +372,11 @@
   (if (null dom)
       `(make-event (er soft 'zify "Zify needs a domain, :dom, for ~x0."
                        ',name))
-    `(make-event (zify-events ',name ',fn ',dom ',args ',ran ',ran-hints
-                              ',props ',xhyps ',var ',verbose 'zify
-                              state))))
+    (let ((ev `(zify-events ',name ',fn ',dom ',args ',ran ',ran-hints
+                            ',props ',xhyps ',var ',verbose 'zify state)))
+      (if verbose
+          `(make-event ,ev)
+        `(zq-quiet (er-let* ((ev ,ev)) (value (list ev))))))))
 
 ;;; Prodn and zify*, as in Matt's zify.lisp.
 ;;;
