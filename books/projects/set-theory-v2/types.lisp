@@ -1043,3 +1043,9 @@
   :hints ((witness (pair t nil))))
 
 (register-typez integer :predicate integerp)
+
+; The types of the books before this one.  None is a set.
+
+(register-typez relation :predicate relationp)
+
+(register-typez function :predicate funp)
