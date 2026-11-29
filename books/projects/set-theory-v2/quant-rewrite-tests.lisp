@@ -497,6 +497,16 @@
                (exists y (in (cons x y) r)))
       :hints (("Goal" :in-theory (disable dom))))
 
+;;; A function whose membership does not unfold gets no rule, with a warning,
+;;; not an error.
+
+(defstub opaque-set (x) t)
+
+(defunz-simplify opaque-set)
+
+(assert-event
+ (not (acl2::getpropc 'opaque-set$simplified 'acl2::theorem nil (w state))))
+
 ;;; defunz with :simplify
 
 (defunz tails-of (r)

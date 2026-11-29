@@ -1849,9 +1849,10 @@
 ;;;
 ;;;   - If m has a quantifier with no function, it is defined first with
 ;;;     defquants, and the planning is done again.
-;;;   - If membership does not simplify (m is the exists of the image, or the
-;;;     condition of the zsub, as they are), there is no rule, and an error
-;;;     says so.
+;;;   - If m is what the set's own rule gives (the exists of the image, or the
+;;;     condition of the zsub), the rule is still made, since it is about
+;;;     name and not name$set, with a warning.  If membership does not unfold
+;;;     at all, a warning says so and no rule is made.
 ;;;   - The rule rewrites the same terms as name$replacement or
 ;;;     name$comprehension, and is tried first, being newer.  Both stay: the
 ;;;     older one is used when the new one is disabled.  There is no loop
@@ -1863,10 +1864,11 @@
 
 (defun zqr-membership-plan (name ctx state)
 
-; Returns (mv erp (x m-or-nil missing) state): the variable, the simplified
-; membership (in x (name . formals)), translated, or nil if it is no simpler
-; than what name$comprehension or name$replacement give, and the formulas
-; with no function.  Name may be any function: membership is rewritten in the
+; Returns (mv erp (x m missing how) state): the variable, the simplified
+; membership (in x (name . formals)), translated, the formulas with no
+; function, and how m compares: :unchanged if it is the membership itself,
+; :plain if it is what the set's $comprehension or $replacement rule gives,
+; else :simplified.  Name may be any function: membership is rewritten in the
 ; current theory (which opens a non-recursive definition) and its inner
 ; quantifiers and set-builders are planned.
 
@@ -1875,7 +1877,14 @@
          (formals (acl2::formals name wrld)))
     (if (not (acl2::function-symbolp name wrld))
         (er soft ctx "~x0 is not a function." name)
-      (let* ((sinfo (zqr-set-info name wrld))
+      (let* ((body (acl2::body name nil wrld))
+             (sname (if (and (consp body)
+                             (symbolp (car body))
+                             (equal (cdr body) formals)
+                             (zqr-set-info (car body) wrld))
+                        (car body) ; a defunz around its set, name$set
+                      name))
+             (sinfo (zqr-set-info sname wrld))
              (call (cons name formals))
              (x (zq-fresh-var 'x formals 0))
              (props (cons 'zfc (set-difference-eq
@@ -1884,7 +1893,7 @@
              (names (zqr-binder-names wrld))
              (plain (cond ((null sinfo) nil)
                           ((eq (car sinfo) :zimg)
-                           (list* (zimg-exists-name name) x formals))
+                           (list* (zimg-exists-name sname) x formals))
                           (t (let ((alist (acons (nth 2 sinfo) x
                                                  (pairlis$ formals formals))))
                                `(if (in ,x ,(acl2::sublis-var alist
@@ -1896,10 +1905,12 @@
                                         (cons x formals) *zqr-depth* names
                                         ctx wrld state)))
           (value (list x
-                       (and (not (equal m (zqr-normalize `(in ,x ,call))))
-                            (not (equal m (zqr-normalize plain)))
-                            m)
-                       (f-get-global 'zqr-missing state))))))))
+                       m
+                       (f-get-global 'zqr-missing state)
+                       (cond ((equal m (zqr-normalize `(in ,x ,call)))
+                              :unchanged)
+                             ((equal m (zqr-normalize plain)) :plain)
+                             (t :simplified)))))))))
 
 (defun zqr-simplify-set-event (name rule-name retry state)
   (declare (xargs :mode :program :stobjs state))
@@ -1908,6 +1919,7 @@
       (let ((x (nth 0 p))
             (m (nth 1 p))
             (missing (nth 2 p))
+            (how (nth 3 p))
             (rule-name (or rule-name (packn (list name '$simplified))))
             (wrld (w state)))
         (cond
@@ -1916,19 +1928,30 @@
                          (make-event
                           (zqr-simplify-set-event ',name ',rule-name nil
                                                   state)))))
-         ((null m)
-          (er soft ctx
-              "The membership of ~x0 does not simplify~@1."
-              name
-              (if missing
-                  (msg " (no function for ~x0)" missing)
-                "")))
+         ((eq how :unchanged)
+          (pprogn
+           (acl2::warning$ ctx "Zq"
+                           "Membership in ~x0 does not unfold~@1, so no rule ~
+                            ~x2 is made."
+                           name
+                           (if missing
+                               (msg " (no function for ~x0)" missing)
+                             "")
+                           rule-name)
+           (value '(value-triple :skipped))))
          (t
-          (value
+          (pprogn
+           (if (eq how :plain)
+               (acl2::warning$ ctx "Zq"
+                               "The rule ~x0 for ~x1 is the same as the ~
+                                definitional rule of its set, stated for ~x1."
+                               rule-name name)
+             state)
+           (value
            `(defthmz ,rule-name
               (equal (in ,x (,name ,@(acl2::formals name wrld)))
                      ,(zqr-untranslate m wrld))
-              :hints ((quant-rewrite))))))))))
+              :hints ((quant-rewrite)))))))))))
 
 (defmacro defunz-simplify (name &key rule-name)
   `(make-event (zqr-simplify-set-event ',name ',rule-name t state)))
