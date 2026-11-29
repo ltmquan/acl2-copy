@@ -1005,6 +1005,8 @@
          (or (in x a) (in x b)))
   :hints ((witness a b)))
 
+(in-theory (disable union2))
+
 (defunz inter (s)
   (zsub x (union s) (forall y (implies (in y s) (in x y)))))
 
@@ -1013,6 +1015,8 @@
          (and (not (equal s 0))
               (forall y (implies (in y s) (in x y)))))
   :hints ((witness (min-in s))))
+
+(in-theory (disable inter))
 
 (defun inter2 (x y)
   (inter (pair x y)))
@@ -1027,8 +1031,12 @@
          (and (in x a) (in x b)))
   :hints ((witness a b)))
 
+(in-theory (disable inter2))
+
 (defunz diff (x y)
   (zsub z x (not (in z y))))
+
+(in-theory (disable diff))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Relation & Function
@@ -1044,6 +1052,8 @@
               (in (cdr x) b)))
   :hints ((witness (zimg y b (cons (car x) y)) (cdr x))))
 
+(in-theory (disable cartesian))
+
 (defunz relationp (r)
   (forall p
     (implies (in p r)
@@ -1054,6 +1064,8 @@
            (consp x))
   :hints ((witness x))
   :rule-classes :forward-chaining)
+
+(in-theory (disable relationp))
 
 (defunz dom (r)
   (zimg p (zsub q r (consp q)) (car p)))
@@ -1072,11 +1084,13 @@
            (in x (dom r)))
   :hints ((witness (cons x y))))
 
-(defthmz in-dom
+(defthmdz in-dom
   (equal (in x (dom r))
          (exists y (in (cons x y) r)))
   :hints (("Goal" :in-theory (disable dom$replacement)
                   :cases ((in x (dom r))))))
+
+(in-theory (disable dom))
 
 (defunz ran (r)
   (zimg p (zsub q r (consp q)) (cdr p)))
@@ -1095,11 +1109,13 @@
            (in y (ran r)))
   :hints ((witness (cons x y))))
 
-(defthmz in-ran
+(defthmdz in-ran
   (equal (in y (ran r))
          (exists x (in (cons x y) r)))
   :hints (("Goal" :in-theory (disable ran$replacement)
                   :cases ((in y (ran r))))))
+
+(in-theory (disable ran))
 
 (defunz inverse (r)
   (zimg p (zsub q r (consp q)) (cons (cdr p) (car p))))
@@ -1109,6 +1125,8 @@
          (and (consp x)
               (in (cons (cdr x) (car x)) r)))
   :hints ((witness (cons (cdr x) (car x)))))
+
+(in-theory (disable inverse))
 
 (defunz funp (f)
   (and (relationp f)
@@ -1138,7 +1156,7 @@
 
 (in-theory (disable apply))
 
-(defthmz in-funp
+(defthmdz in-funp
   (implies (funp f)
            (equal (in p f)
                   (and (consp p)
@@ -1149,8 +1167,12 @@
                            (apply f (car p)))
                    p)))
 
+(in-theory (disable funp maps))
+
 (defunz restrict (f c)
   (zsub p f (and (consp p) (in (car p) c))))
+
+(in-theory (disable restrict))
 
 (defunz ran-restrict (f c)
   (ran (restrict f c)))
@@ -1168,7 +1190,8 @@
 (defthmz in-cons-implies-in-ran-restrict
   (implies (and (in x c) (in (cons x y) f))
            (in y (ran-restrict f c)))
-  :hints ((witness x)))
+  :hints (("Goal" :in-theory (enable in-ran))
+          (witness x)))
 
 (defthmz in-ran-restrict
   (equal (in y (ran-restrict f c))
@@ -1176,13 +1199,19 @@
   :hints (("Goal" :in-theory (disable ran-restrict)
                   :cases ((in y (ran-restrict f c))))))
 
+(in-theory (disable ran-restrict))
+
 (defun injectivep (f)
   (and (funp f) (funp (inverse f))))
+
+(in-theory (disable injectivep))
 
 (defun bijectivep (f a b)
   (and (injectivep f)
        (equal (dom f) a)
        (equal (ran f) b)))
+
+(in-theory (disable bijectivep))
 
 (defunz transitive-on (a r)
   (forall (x y z)
@@ -1191,6 +1220,8 @@
                   (in (cons y z) r))
              (in (cons x z) r))))
 
+(in-theory (disable transitive-on))
+
 (defunz trichotomy-on (a r)
   (forall (x y)
     (implies (and (in x a) (in y a))
@@ -1198,14 +1229,22 @@
                  (in (cons y x) r)
                  (equal x y)))))
 
+(in-theory (disable trichotomy-on))
+
 (defunz irreflexive-on (a r)
   (forall x (implies (in x a) (not (in (cons x x) r)))))
+
+(in-theory (disable irreflexive-on))
 
 (defunz total-order-on (a r)
   (and (transitive-on a r)
        (trichotomy-on a r)
        (irreflexive-on a r)))
 
+(in-theory (disable total-order-on))
+
+; f is order-preserving in a on R and S
+; := forall x, y. xRy <=> (f x)S(f y)
 (defunz order-preserving (f a r s)
   (forall (x y)
     (implies (and (in x a) (in y a))
@@ -1214,15 +1253,21 @@
                               (apply f y))
                         s)))))
 
+(in-theory (disable order-preserving))
+
 (defunz isomorphic (a r b s)
   (exists f
     (and (bijectivep f a b)
          (order-preserving f a r s))))
 
+(in-theory (disable isomorphic))
+
 (defunz leastp (x a r)
   (and (in x a)
        (forall y (implies (and (in y a) (not (equal x y)))
                           (in (cons x y) r)))))
+
+(in-theory (disable leastp))
 
 (defunz well-order-on (a r)
   (and (total-order-on a r)
@@ -1230,16 +1275,18 @@
          (implies (subset b a)
                   (exists x (leastp x b r))))))
 
+(in-theory (disable well-order-on))
+
 (defunz pred (a x r)
   (zsub y a (in (cons y x) r)))
     
+(in-theory (disable pred))
+
 ;; Kunen's lemma 6.1   
 (defthmz well-order-implies-not-isomorphic-pred
   (implies (and (well-order-on a r)
                 (in x a))
            (not (isomorphic a r
                             (pred a x r) r)))
-  :hints (("Goal" :in-theory (disable well-order-on
-                                      isomorphic
-                                      )))
+  :hints ()
   :rule-classes nil)
