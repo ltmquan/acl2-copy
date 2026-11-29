@@ -33,7 +33,7 @@
 ;   (functionof e1 e2)               functions from e1 into e2: relations from
 ;                                    e1 to e2 that are functions whose domain
 ;                                    contains every e1; only as the whole
-;                                    expression
+;                                    expression, and e1 must be a set type
 ;
 ; and :satisfies phi (as in defdata) conjoins phi, a term over x.
 ;
@@ -503,10 +503,19 @@
 
   (declare (xargs :mode :program))
   (if (and (consp texp) (eq (car texp) 'functionof))
-      (if (not (= (len texp) 3))
-          (mv (msg "Functionof takes two type expressions, but got ~x0."
-                   texp)
-              nil nil)
+      (cond
+       ((not (= (len texp) 3))
+        (mv (msg "Functionof takes two type expressions, but got ~x0."
+                 texp)
+            nil nil))
+       ((not (texp-set (cadr texp) self wrld))
+        (mv (msg "In ~x0, the domain ~x1 is not known to be a set (deftypez ~
+                  or register-typez :is-set t).  A function's domain is a set, ~
+                  so no function contains every object of a proper class in ~
+                  its domain."
+                 texp (cadr texp))
+            nil nil))
+       (t
         (mv-let (m p1)
           (texp-pred (cadr texp) 'a self nil wrld)
           (if m
@@ -515,7 +524,7 @@
                                  (forall a (implies ,p1 (in a (dom x)))))))
               (mv nil
                   `(relationof ,(cadr texp) ,(caddr texp))
-                  (if satisfies `(and ,fn-cond ,satisfies) fn-cond))))))
+                  (if satisfies `(and ,fn-cond ,satisfies) fn-cond)))))))
     (mv nil texp satisfies)))
 
 (defun deftypez-fn (name texp opts ctx state)
