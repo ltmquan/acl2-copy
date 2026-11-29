@@ -461,10 +461,12 @@
                (erp (msg "The type arguments of ~x0 do not translate." tf))
                ((not (subsetp-eq (acl2::all-vars targs) seen))
                 (msg "The type of ~x0, ~x1, mentions ~&2, but a type may ~
-                      mention only earlier formals (~&3)."
+                      mention only earlier formals~@3."
                      (car tf) (cadr tf)
                      (set-difference-eq (acl2::all-vars targs) seen)
-                     seen))
+                     (if seen
+                         (msg " (here ~&0)" (reverse seen))
+                       " (here there are none)")))
                (t (typed-formals-check (cdr tfs) (cons (car tf) seen)
                                        wrld))))))))))
 
@@ -595,9 +597,11 @@
       (mv-let (status carrier hyps)
         (spec-carrier spec wrld)
         (if (not (eq status :set))
-            (mv (msg "cannot zify: the domain is a proper class~@0.  The ~
-                      argument ~x1 has type ~x2, which ~@3."
-                     (if (eq status :proper-class) "" " (or not known to be a set)")
+            (mv (msg "cannot zify: the domain is ~@0.  The argument ~x1 has ~
+                      type ~x2, which ~@3."
+                     (if (eq status :proper-class)
+                         "a proper class"
+                       "not known to be a set (it may be a proper class)")
                      v spec
                      (if (eq status :proper-class)
                          (msg "is proved to be a proper class (~x0)"
