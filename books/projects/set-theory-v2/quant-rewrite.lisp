@@ -242,27 +242,16 @@
         ((endp (cdr terms)) (car terms))
         (t `(if ,(car terms) ,(zqr-conjoin (cdr terms)) 'nil))))
 
-(defun zqr-canonical-bound-p (x)
-
-; X is a canonical bound variable, zq-b0, zq-b1, ... (zq-canonical-vars).
-
-  (declare (xargs :mode :program))
-  (let ((s (symbol-name x)))
-    (and (< 4 (length s))
-         (equal (subseq s 0 4) "ZQ-B"))))
-
 (mutual-recursion
  (defun zqr-shape (term)
 
-; Term with its variables replaced by v, except the canonical bound
-; variables: conjuncts are sorted by shape, so that the order of conjuncts
-; does not matter for matching, whatever the names of the free variables.
-; Once the bound variables are renamed canonically, conjuncts that differ
-; only in which bound variables they mention are sorted too.
+; Term with its variables replaced by v: conjuncts are sorted by shape, so
+; that the order of conjuncts is mostly the same in formulas compared for
+; equality (zqr-same-conjuncts).  Matching against zq-table does not depend on
+; it (zqr-match).
 
    (declare (xargs :mode :program))
-   (cond ((acl2::variablep term)
-          (if (zqr-canonical-bound-p term) term 'v))
+   (cond ((acl2::variablep term) 'v)
          ((acl2::fquotep term) term)
          (t (cons (car term) (zqr-shape-lst (cdr term))))))
  (defun zqr-shape-lst (terms)
@@ -359,68 +348,155 @@
                   (cdr (car cands)))
             (zqr-norm-cands (cdr cands))))))
 
-(defun zqr-cons-each (x ls)
+(defun zqr-canonical-bound-p (x)
+
+; X is a canonical bound variable of a key, zq-b0, zq-b1, ...
+; (zq-canonical-vars); the other variables of keys are zq-f0, zq-f1, ...
+
   (declare (xargs :mode :program))
-  (if (endp ls)
+  (let ((s (symbol-name x)))
+    (and (< 4 (length s))
+         (equal (subseq s 0 4) "ZQ-B"))))
+
+(defun zqr-or-disjuncts (term)
+  (declare (xargs :mode :program))
+  (case-match term
+    (('if a ''t b) (append (zqr-or-disjuncts a) (zqr-or-disjuncts b)))
+    (& (list term))))
+
+;;; Matching a key of zq-table or zfc-table against a formula: one-way
+;;; unification, as in subsumption of clauses (subsumes in ACL2's
+;;; simplify.lisp), where conjunctions and disjunctions are sets: their
+;;; members are matched one-to-one in any order, with backtracking.  The bound
+;;; variables of the key match the bound variables bvars of the formula,
+;;; one-to-one, and its other variables match terms without bvars.  So the
+;;; names and order of the bound variables, and the order of conjuncts and
+;;; disjuncts, do not matter.  The result is the list of all matching alists.
+
+(mutual-recursion
+ (defun zqr-match (pat term alist bvars)
+   (declare (xargs :mode :program))
+   (cond
+    ((acl2::variablep pat)
+     (let ((pair (assoc-eq pat alist)))
+       (cond (pair (and (equal (cdr pair) term) (list alist)))
+             ((zqr-canonical-bound-p pat)
+              (and (member-eq term bvars)
+                   (not (rassoc-eq term alist))
+                   (list (acons pat term alist))))
+             ((intersectp-eq bvars (acl2::all-vars term)) nil)
+             (t (list (acons pat term alist))))))
+    ((acl2::fquotep pat) (and (equal pat term) (list alist)))
+    ((or (acl2::variablep term) (acl2::fquotep term)) nil)
+    ((and (eq (car pat) 'if) (eq (car term) 'if)
+          (equal (cadddr pat) acl2::*nil*) (equal (cadddr term) acl2::*nil*))
+     (zqr-match-set (zqr-conjuncts pat) (zqr-conjuncts term) alist bvars))
+    ((and (eq (car pat) 'if) (eq (car term) 'if)
+          (equal (caddr pat) acl2::*t*) (equal (caddr term) acl2::*t*))
+     (zqr-match-set (zqr-or-disjuncts pat) (zqr-or-disjuncts term) alist
+                    bvars))
+    ((equal (car pat) (car term))
+     (zqr-match-lst (cdr pat) (cdr term) (list alist) bvars))
+    (t nil)))
+ (defun zqr-match-lst (pats terms alists bvars)
+
+; The alists extending one of alists that match pats with terms.
+
+   (declare (xargs :mode :program))
+   (cond ((or (endp alists) (not (eql (len pats) (len terms)))) nil)
+         ((endp pats) alists)
+         (t (zqr-match-lst (cdr pats) (cdr terms)
+                           (zqr-match-each (car pats) (car terms) alists
+                                           bvars)
+                           bvars))))
+ (defun zqr-match-each (pat term alists bvars)
+   (declare (xargs :mode :program))
+   (if (endp alists)
+       nil
+     (append (zqr-match pat term (car alists) bvars)
+             (zqr-match-each pat term (cdr alists) bvars))))
+ (defun zqr-match-set (pats terms alist bvars)
+
+; Pats matched one-to-one with terms, in any order.
+
+   (declare (xargs :mode :program))
+   (cond ((not (eql (len pats) (len terms))) nil)
+         ((endp pats) (list alist))
+         (t (zqr-match-set-1 (car pats) (cdr pats) terms terms alist bvars))))
+ (defun zqr-match-set-1 (pat pats rest terms alist bvars)
+
+; Pat matched with a member of rest, and pats with the other terms.
+
+   (declare (xargs :mode :program))
+   (if (endp rest)
+       nil
+     (append (zqr-match-set-rest (zqr-match pat (car rest) alist bvars)
+                                 pats (remove1-equal (car rest) terms) bvars)
+             (zqr-match-set-1 pat pats (cdr rest) terms alist bvars))))
+ (defun zqr-match-set-rest (alists pats terms bvars)
+   (declare (xargs :mode :program))
+   (if (endp alists)
+       nil
+     (append (zqr-match-set pats terms (car alists) bvars)
+             (zqr-match-set-rest (cdr alists) pats terms bvars)))))
+
+(defun zqr-bound-order (i n alist bvars)
+
+; The bvars that zq-b<i>, ..., zq-b<n-1> match, in order; a bound variable
+; that the key does not mention takes an unused member of bvars.
+
+  (declare (xargs :mode :program))
+  (if (>= i n)
       nil
-    (cons (cons x (car ls)) (zqr-cons-each x (cdr ls)))))
+    (let* ((v (cdr (assoc-eq (acl2::packn (list 'zq-b i)) alist)))
+           (rest (zqr-bound-order (1+ i) n alist bvars)))
+      (cons (or v (car (set-difference-eq
+                        bvars (append rest (strip-cdrs alist)))))
+            rest))))
 
-(defun zqr-insert-everywhere (x l)
-  (declare (xargs :mode :program))
-  (if (endp l)
-      (list (list x))
-    (cons (cons x l)
-          (zqr-cons-each (car l) (zqr-insert-everywhere x (cdr l))))))
+(defun zqr-match-cands (cands header terms bvars best)
 
-(defun zqr-insert-everywhere-lst (x ps)
-  (declare (xargs :mode :program))
-  (if (endp ps)
-      nil
-    (append (zqr-insert-everywhere x (car ps))
-            (zqr-insert-everywhere-lst x (cdr ps)))))
-
-(defun zqr-permutations (l)
-
-; The permutations of l, l itself first.
+; As zq-match-cands, but by zqr-match: best is nil or (name actuals size rank
+; alist).
 
   (declare (xargs :mode :program))
-  (if (endp l)
-      (list nil)
-    (zqr-insert-everywhere-lst (car l) (zqr-permutations (cdr l)))))
-
-(defconst *zqr-max-permuted* 4)
-
-(defun zqr-find-perms (perms kind tbody cands)
-  (declare (xargs :mode :program))
-  (if (endp perms)
-      nil
-    (let* ((balist (zq-canonical-vars 'zq-b 0 (car perms)))
-           (best (zq-match-cands
-                  cands
-                  (list kind (len (car perms)))
-                  (list (zqr-normalize (acl2::sublis-var balist tbody)))
-                  (strip-cdrs balist) nil)))
-      (if best
-          (cons (cons (nth 0 best) (nth 1 best)) (car perms))
-        (zqr-find-perms (cdr perms) kind tbody cands)))))
+  (if (endp cands)
+      best
+    (let* ((key (car (car cands)))
+           (shape (and (consp key) (zq-key-shape key)))
+           (alist (and shape
+                       (equal (nth 0 shape) header)
+                       (natp (nth 1 shape))
+                       (car (zqr-match-lst (nth 2 shape) terms (list nil)
+                                           bvars))))
+           (actuals (if alist
+                        (zq-match-actuals (zq-fvars (nth 1 shape)) alist
+                                          bvars)
+                      :fail))
+           (size (and (not (eq actuals :fail)) (zq-actuals-size actuals))))
+      (zqr-match-cands (cdr cands) header terms bvars
+                       (if (and size
+                                (zq-better-match size (cddr (car cands)) best))
+                           (list (cadr (car cands)) actuals size
+                                 (cddr (car cands)) alist)
+                         best)))))
 
 (defun zqr-find (kind bound tbody wrld)
 
 ; Nil, or (call . bound') where bound' is a permutation of bound and call is
-; a call of a function in zq-table whose formula, normalized, the normalized
-; formula (kind bound' tbody) is an instance of, with bound' matched in order.
-; The body is normalized again after the canonical renaming, so that its
-; conjuncts are sorted by the bound variables they mention.  Permutations
-; are tried only up to *zqr-max-permuted* bound variables.
+; a call of a function in zq-table whose formula, normalized, matches the
+; normalized formula (kind bound' tbody) (zqr-match).
 
   (declare (xargs :mode :program))
-  (zqr-find-perms (if (<= (len bound) *zqr-max-permuted*)
-                      (zqr-permutations bound)
-                    (list bound))
-                  kind
-                  (zqr-normalize tbody)
-                  (zqr-norm-cands
-                   (zq-table-cands (table-alist 'zq-table wrld) nil wrld))))
+  (let ((best (zqr-match-cands
+               (zqr-norm-cands
+                (zq-table-cands (table-alist 'zq-table wrld) nil wrld))
+               (list kind (len bound))
+               (list (zqr-normalize tbody))
+               bound nil)))
+    (and best
+         (cons (cons (nth 0 best) (nth 1 best))
+               (zqr-bound-order 0 (len bound) (nth 4 best) bound)))))
 
 (mutual-recursion
  (defun zqr-replace (x alist)
@@ -754,15 +830,12 @@
 ; ts and the normalized condition or term tu, over the variable xv.
 
   (declare (xargs :mode :program))
-  (let* ((balist (list (cons xv 'zq-b0)))
-         (best (zq-match-cands
-                (zqr-norm-set-cands
-                 (zs-table-cands (table-alist 'zfc-table wrld) wrld))
-                (list tag)
-                (list (acl2::sublis-var balist ts)
-                      (zqr-normalize
-                       (acl2::sublis-var balist (zqr-normalize tu))))
-                '(zq-b0) nil)))
+  (let ((best (zqr-match-cands
+               (zqr-norm-set-cands
+                (zs-table-cands (table-alist 'zfc-table wrld) wrld))
+               (list tag)
+               (list ts (zqr-normalize tu))
+               (list xv) nil)))
     (and best (cons (nth 0 best) (nth 1 best)))))
 
 ;;; Reports: formulas that have no function, and props that a replacement
@@ -871,12 +944,6 @@
 ;;; exists of the cases, and (forall X (implies (and ... (or h1 h2) ...) p))
 ;;; the and of the foralls.  It is used only when every case becomes
 ;;; quantifier-free.
-
-(defun zqr-or-disjuncts (term)
-  (declare (xargs :mode :program))
-  (case-match term
-    (('if a ''t b) (append (zqr-or-disjuncts a) (zqr-or-disjuncts b)))
-    (& (list term))))
 
 (defun zqr-or-split-conjuncts (before after)
 
