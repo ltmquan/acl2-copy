@@ -38,12 +38,12 @@
   :satisfies (evenp x)
   :is-set t)
 
-; The ZF combinators.  Subsetof: the predicate has a quantifier, the set is a
+; The ZF combinators.  Setof: the predicate has a quantifier, the set is a
 ; power set.
-(deftypez nat-set (subsetof nat)
+(deftypez nat-set (setof nat)
   :is-set t)
 
-(deftypez digit-set (subsetof digit)
+(deftypez digit-set (setof digit)
   :is-set t)
 
 ; Elementof: the elements of a given set.
@@ -204,7 +204,7 @@
  (definez bad-type (x :no-such-type) :nat x))
 
 (acl2::must-fail
- (definez bad-type2 (x (subsetof nat)) :nat x))
+ (definez bad-type2 (x (setof nat)) :nat x))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; :gen-set: graphs by zify and zify*

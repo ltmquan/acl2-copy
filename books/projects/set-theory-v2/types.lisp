@@ -28,7 +28,7 @@
 ;   name                             the type being defined (recursion)
 ;   (elementof S)                    elements of the set S, a term without
 ;                                    variables (ZF)
-;   (subsetof e)                     sets of elements of e (ZF)
+;   (setof e)                        sets whose elements are all of type e (ZF)
 ;
 ; and :satisfies phi (as in defdata) conjoins phi, a term over x.
 ;
@@ -48,7 +48,7 @@
 ; The obligation is proved with :hints, or, for a type built from types that
 ; are sets, automatically: S, the set that the expression denotes, is built
 ; from the components' sets (union2 for oneof, cartesian for cons, insert for
-; enum of a constant list, powerset for subsetof, S itself for elementof, and
+; enum of a constant list, powerset for setof, S itself for elementof, and
 ; Comprehension, a generated name$sub, for :satisfies); name$witness-in,
 ; (equal (in x S) (namep x)), is proved, and the obligation follows by
 ; (witness S).  The props of the sets in the witness hints are added (see
@@ -302,7 +302,7 @@
           (mv (msg "In ~x0, the set must be a term without variables." e)
               nil)
         (mv nil `(in ,v ,(cadr e))))))
-   ((and (consp e) (eq (car e) 'subsetof) (= (len e) 2))
+   ((and (consp e) (eq (car e) 'setof) (= (len e) 2))
     (let ((y (if (eq v 'y) 'y1 'y)))
       (mv-let (m t1)
         (texp-pred (cadr e) y self nil wrld)
@@ -360,7 +360,7 @@
     (zt-enum-set (cadr (cadr e))))
    ((and (consp e) (eq (car e) 'elementof) (= (len e) 2))
     (cadr e))
-   ((and (consp e) (eq (car e) 'subsetof) (= (len e) 2))
+   ((and (consp e) (eq (car e) 'setof) (= (len e) 2))
     (let ((s1 (texp-set (cadr e) self wrld)))
       (and s1 `(powerset ,s1))))
    ((and (symbolp e) (null (zt-type-check e wrld)))
