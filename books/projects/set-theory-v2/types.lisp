@@ -75,15 +75,17 @@
 ;   - f-contract: (implies IC OC), with :function-contract-hints; induction
 ;     on f when f is recursive
 ;   - the signature, in zsig-table
-;
-; THE HOOK FOR :GEN-SET.  (zdomain fn wrld) returns the domain set of fn, built
-; from the name$type sets of its argument types (zify's :dom), or refuses
-; when an argument type was not proved to be a set.
+;   - with :gen-set t, the graph f$graph, by zify (one argument) or zify*
+;     (several), on the domain built from the name$type sets of the argument
+;     types, with :ran (R$type) when the result type R is a set (:ran-hints
+;     for its obligation); it is an error if an argument type was not proved
+;     to be a set.  (zdomain f wrld) computes the zify event.
 ;
 ; The tables ztype-table and zsig-table have guards that check their entries
 ; against the events that justify them.
 
 (include-book "orders")
+(include-book "zify")
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Basic set facts
@@ -687,10 +689,13 @@
                (skip-fc (cadr (assoc-keyword :skip-function-contractp opts)))
                (bch (cadr (assoc-keyword :body-contracts-hints opts)))
                (skip-bc (cadr (assoc-keyword :skip-body-contractsp opts)))
+               (gen-set (cadr (assoc-keyword :gen-set opts)))
+               (ran-hints (cadr (assoc-keyword :ran-hints opts)))
                (opts (zq-remove-keywords '(:function-contract-hints
                                            :skip-function-contractp
                                            :body-contracts-hints
-                                           :skip-body-contractsp)
+                                           :skip-body-contractsp
+                                           :gen-set :ran-hints)
                                          opts))
                (m (or m0
                       (and (not (keywordp ret))
@@ -740,8 +745,9 @@
                            (:types . ,(strip-cdrs tfs))
                            (:ret . ,ret)
                            (:contract . ,(and (not (eq oc t)) (not skip-fc)
-                                              contract))))
-                  (value-triple ',name)))))))))))
+                                              contract)))))
+                (and gen-set `((definez-gen-set ,name ,ran-hints)))
+                `((value-triple ',name)))))))))))
 
 (defmacro definez-contract (name vars contract formula hints)
 
@@ -765,20 +771,19 @@
       (value (cons 'progn evs)))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;;; The hook for :gen-set
+;;; :gen-set: the graph of a typed function, by zify
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ; (zdomain fn wrld) returns (mv msg info).  If msg is nil, info is an alist:
 ;
-;   :dom    the domain set: for one argument of type T, (T$type); for
-;           several, the set of their argument lists, as in zify*:
-;           (cartesian (T1$type) (cartesian (T2$type) ... (singleton nil)))
-;   :var    a variable for an element of :dom
-;   :args   the arguments of fn as terms over :var: (:var) for one argument,
-;           else (car :var), (car (cdr :var)), ...
-;   :props  the props of the T$type-in rules
-;   :graph  (zimg var dom (cons var (fn . args)))
-;   :zify   (zify fn$graph fn :dom dom) for one argument, else nil
+;   :dom    the domain set: for one argument of type T, (T$type); for k > 1
+;           arguments, the set of their argument lists, (prodn (T1$type) ...
+;           (Tk$type)), as zify* expects
+;   :ran    (R$type) when the result type R is a set, else nil
+;   :props  the props of the T$type-in (and R$type-in) rules
+;   :zify   the event that :gen-set submits:
+;             (zify fn$graph fn :dom dom [:ran ran] :props props)
+;             (zify* fn$graph fn k :dom dom [:ran ran] :props props)
 ;
 ; Otherwise msg says why not: an argument has a type that was not proved to be
 ; a set, or several types.
@@ -807,18 +812,6 @@
             (zt-zdomain-sets (cdr tfs) wrld)
             (mv m (cons (zt-type-set (car types) wrld) sets))))))))
 
-(defun zt-arglist-set (sets)
-  (declare (xargs :mode :program))
-  (if (endp sets)
-      '(singleton nil)
-    `(cartesian ,(car sets) ,(zt-arglist-set (cdr sets)))))
-
-(defun zt-nth-arg-terms (v n)
-  (declare (xargs :mode :program))
-  (if (zp n)
-      nil
-    (cons `(car ,v) (zt-nth-arg-terms `(cdr ,v) (1- n)))))
-
 (defun zt-types-props (types wrld)
   (declare (xargs :mode :program))
   (if (endp types)
@@ -836,24 +829,37 @@
             nil)
       (let* ((vars (cdr (assoc-eq :formals sig)))
              (types (cdr (assoc-eq :types sig)))
+             (ret (cdr (assoc-eq :ret sig)))
              (tfs (pairlis$ vars types))
-             (v (if (member-eq 'p vars) 'p- 'p))
-             (unary (and (consp vars) (null (cdr vars)))))
+             (k (len vars)))
         (mv-let (m sets)
           (zt-zdomain-sets tfs wrld)
-          (if m
-              (mv m nil)
-            (let ((dom (if unary (car sets) (zt-arglist-set sets)))
-                  (args (if unary (list v) (zt-nth-arg-terms v (len vars)))))
+          (cond
+           (m (mv m nil))
+           ((zp k)
+            (mv (msg "cannot zify: ~x0 has no arguments." fn) nil))
+           (t
+            (let* ((dom (if (= k 1) (car sets) `(prodn ,@sets)))
+                   (ran (zt-type-set ret wrld))
+                   (props (zt-types-props (if ran
+                                              (cons ret (strip-cadrs tfs))
+                                            (strip-cadrs tfs))
+                                          wrld))
+                   (graph (ztype-name fn "$GRAPH"))
+                   (opts `(:dom ,dom
+                           ,@(and ran `(:ran ,ran))
+                           ,@(and props `(:props ,props)))))
               (mv nil
                   `((:dom . ,dom)
-                    (:var . ,v)
-                    (:args . ,args)
-                    (:props . ,(zt-types-props (strip-cadrs tfs) wrld))
-                    (:graph . (zimg ,v ,dom (cons ,v (,fn ,@args))))
-                    (:zify . ,(and unary
-                                   `(zify ,(ztype-name fn "$GRAPH") ,fn
-                                          :dom ,dom))))))))))))
+                    (:ran . ,ran)
+                    (:props . ,props)
+                    (:types . ,(remove-duplicates-eq
+                                (if ran
+                                    (cons ret (strip-cadrs tfs))
+                                  (strip-cadrs tfs))))
+                    (:zify . ,(if (= k 1)
+                                  `(zify ,graph ,fn ,@opts)
+                                `(zify* ,graph ,fn ,k ,@opts)))))))))))))
 
 (defmacro show-zdomain (fn)
   `(make-event
@@ -862,6 +868,46 @@
       (if m
           (er soft 'show-zdomain "~@0" m)
         (value `(value-triple ',info))))))
+
+(defun zt-type-in-runes (types)
+  (declare (xargs :mode :program))
+  (if (endp types)
+      nil
+    (cons (ztype-name (car types) "$TYPE-IN")
+          (zt-type-in-runes (cdr types)))))
+
+(defun zt-gen-set-event (zify types ran-hints)
+
+; Zify's in-name has no props (as Matt's), so its proof must not rewrite with
+; the T$type-in rules, whose props it could not discharge: they are disabled
+; around zify.  The ran obligation is proved by default with them enabled and
+; fn disabled, so that the contract fn-contract applies; :ran-hints replace
+; that default.
+
+  (declare (xargs :mode :program))
+  (let ((runes (zt-type-in-runes types))
+        (fn (nth 2 zify)))
+    `(encapsulate
+       ()
+       (local (in-theory (disable ,@runes)))
+       (,@zify
+        :ran-hints ,(or ran-hints
+                        `(("Goal" :in-theory (e/d (,@runes) (,fn)))))))))
+
+(defmacro definez-gen-set (fn ran-hints)
+
+; The graph fn$graph of fn, by the zify event of zdomain; :ran-hints go to
+; zify.  The ran obligation, that fn maps the domain into (R$type), follows
+; from the contract fn-contract and the T$type-in rules.
+
+  `(make-event
+    (mv-let (m info)
+      (zdomain ',fn (w state))
+      (if m
+          (er soft 'definez "~@0" m)
+        (value (zt-gen-set-event (cdr (assoc-eq :zify info))
+                                 (cdr (assoc-eq :types info))
+                                 ',ran-hints))))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Table guards

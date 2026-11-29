@@ -207,50 +207,78 @@
  (definez bad-type2 (x (subsetof nat)) :nat x))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;;; The hook for :gen-set
+;;; :gen-set: graphs by zify and zify*
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(defun zdomain-dom (fn wrld)
+(defun zdomain-zify (fn wrld)
   (declare (xargs :mode :program))
   (mv-let (m info)
     (zdomain fn wrld)
-    (if m :error (cdr (assoc-eq :dom info)))))
+    (if m :error (cdr (assoc-eq :zify info)))))
 
-(acl2::assert! (equal (zdomain-dom 'nat-inc (w state)) '(nat$type)))
-(acl2::assert! (equal (zdomain-dom 'nat-plus (w state))
-                      '(cartesian (nat$type)
-                                  (cartesian (nat$type) (singleton nil)))))
-(acl2::assert! (equal (zdomain-dom 'nat-set-insert (w state))
-                      '(cartesian (nat$type)
-                                  (cartesian (nat-set$type) (singleton nil)))))
-(acl2::assert! (eq (zdomain-dom 'app (w state)) :error))
-(acl2::assert! (eq (zdomain-dom 'ord-succ (w state)) :error))
-(acl2::assert! (eq (zdomain-dom 'nlist-len (w state)) :error))
-(acl2::assert! (eq (zdomain-dom 'digit-inc (w state)) :error))
+(acl2::assert! (equal (zdomain-zify 'nat-inc (w state))
+                      '(zify nat-inc$graph nat-inc
+                             :dom (nat$type) :ran (nat$type))))
+(acl2::assert! (equal (zdomain-zify 'nat-plus (w state))
+                      '(zify* nat-plus$graph nat-plus 2
+                              :dom (prodn (nat$type) (nat$type))
+                              :ran (nat$type))))
+(acl2::assert! (eq (zdomain-zify 'app (w state)) :error))
+(acl2::assert! (eq (zdomain-zify 'ord-succ (w state)) :error))
+(acl2::assert! (eq (zdomain-zify 'nlist-len (w state)) :error))
+(acl2::assert! (eq (zdomain-zify 'digit-inc (w state)) :error))
 
-(show-zdomain nat-inc)
-(show-zdomain swap)
-(show-zdomain nat-plus)
+; One argument: zify.  :gen-set t on definez.
+(definez nat-double (n :nat) :nat
+  (* 2 n)
+  :gen-set t)
 
-; What :gen-set would do with the answer: define the graph from :graph.
+(defthmz nat-double$graph-example
+  (equal (apply (nat-double$graph) 3) 6))
 
-(defmacro defgraph (name fn)
-  `(make-event
-    (mv-let (m info)
-      (zdomain ',fn (w state))
-      (if m
-          (er soft 'defgraph "~@0" m)
-        (value `(defunz ,',name () ,(cdr (assoc-eq :graph info))
-                  :gen-in t))))))
+(defthmz nat-double$graph-apply
+  (implies (natp n)
+           (equal (apply (nat-double$graph) n) (nat-double n))))
 
-(defgraph nat-inc$graph nat-inc)
+; The graph of a function defined earlier, from its signature.
+(definez-gen-set nat-inc nil)
 
-(defthmz nat-inc$graph-example
-  (in (cons 3 4) (nat-inc$graph))
-  :hints (("Goal" :in-theory (enable nat-inc$graph$in))
-          (witness 3)))
+; A set type with props (nat-pair's set is a cartesian).
+(definez-gen-set swap nil)
 
-(defgraph nat-plus$graph nat-plus)
+; The props of nat-pair$type-in (its set is a cartesian) are needed here, and
+; defthmz does not find them from the formula.
+(defthmz swap$graph-apply
+  (implies (nat-pairp p)
+           (equal (apply (swap$graph) p) (swap p)))
+  :props (zfc zi$1$prop zi$2$prop))
+
+; Several arguments: zify*, on argument lists.
+(definez nat-times (m :nat n :nat) :nat
+  (* m n)
+  :gen-set t)
+
+(defthmz nat-times$graph-apply
+  (implies (and (natp m) (natp n))
+           (equal (apply (nat-times$graph) (list m n))
+                  (nat-times m n))))
+
+(defthmz nat-times$graph-example
+  (equal (apply (nat-times$graph) (list 3 4)) 12))
+
+; A set argument and a set result: (prodn (nat$type) (nat-set$type)).
+(definez-gen-set nat-set-insert nil)
+
+; A result type that is not a set: no :ran.
+(definez digit-to-nlist (d :digit) :nlist
+  (list d)
+  :gen-set t)
+
+; Refused: an argument type that is not a set.
+(acl2::must-fail
+ (definez app2 (f :all x :all) :all
+   (apply f x)
+   :gen-set t))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; The table guards reject unjustified entries
