@@ -442,6 +442,54 @@
                        `((,(if disable 'defund 'defun)
                           ,name ,args ,@dcls ,(car pr))))))))))
 
+;;; Theorems that defunz generates for the user are printed after the
+;;; definition, in quantifier notation, so that none is used without being
+;;; seen.  The printing is done when the make-event is expanded, so it is not
+;;; repeated when the book is included.
+
+(defun zq-generated-theorem-names (name opts)
+  (declare (xargs :mode :program))
+  (let ((thm (and (keyword-value-listp opts)
+                  (cadr (assoc-keyword :thm-name opts)))))
+    (append (and thm (list thm))
+            (list (packn-pos (list name '$set$comprehension) name)
+                  (packn-pos (list name '$set$replacement) name)
+                  (packn-pos (list name '$set$member) name)
+                  (packn-pos (list name '-necc) name)
+                  (packn-pos (list name '-suff) name)
+                  (packn-pos (list name '$simplified) name)))))
+
+(defun zq-show-theorems-1 (names wrld state)
+  (declare (xargs :mode :program :stobjs state))
+  (if (endp names)
+      state
+    (let ((formula (getpropc (car names) 'acl2::theorem nil wrld)))
+      (pprogn
+       (if formula
+           (fms "~x0:~|~p1~|"
+                (list (cons #\0 (car names))
+                      (cons #\1 (acl2::untranslate formula t wrld)))
+                *standard-co* state nil)
+         state)
+       (zq-show-theorems-1 (cdr names) wrld state)))))
+
+(defun zq-show-theorems-fn (name names state)
+  (declare (xargs :mode :program :stobjs state))
+  (let* ((wrld (w state))
+         (present (acl2::loop$ for n in names
+                               when (getpropc n 'acl2::theorem nil wrld)
+                               collect n)))
+    (pprogn
+     (if present
+         (pprogn (fms "Theorems generated for ~x0:~|" (list (cons #\0 name))
+                      *standard-co* state nil)
+                 (zq-show-theorems-1 present wrld state))
+       state)
+     (value '(value-triple :invisible)))))
+
+(defmacro zq-show-theorems (name names)
+  `(make-event (zq-show-theorems-fn ',name ',names state)))
+
 (defun zq-remove-keyword (key opts)
   (declare (xargs :mode :program))
   (cond ((or (endp opts) (endp (cdr opts))) opts)
@@ -476,13 +524,15 @@
        (t
         (er-let* ((evs (defunz-events name args dcls body opts disable ctx
                          state)))
-          (value (if simplify
-                     (append evs
-                             `((encapsulate
-                                 ()
-                                 (local (in-theory (enable ,name)))
-                                 (defunz-simplify ,name))))
-                   evs))))))))
+          (value (append evs
+                         (and simplify
+                              `((encapsulate
+                                  ()
+                                  (local (in-theory (enable ,name)))
+                                  (defunz-simplify ,name))))
+                         `((zq-show-theorems
+                            ,name ,(zq-generated-theorem-names name
+                                                               opts)))))))))))
 
 (defmacro defunz (name args &rest rest)
 
