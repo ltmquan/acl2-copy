@@ -9,11 +9,6 @@
 (include-book "std/testing/must-fail" :dir :system)
 (include-book "std/testing/assert-bang" :dir :system)
 
-; The disables of types.lisp are local there (the generated proofs disable
-; the same runes in their hints); the graphs below need them too.
-(local (in-theory (disable singleton (:e singleton) insert (:e insert)
-                           (:e union2))))
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Types that are sets, with the obligation proved automatically
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;

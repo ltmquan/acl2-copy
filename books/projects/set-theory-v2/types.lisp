@@ -87,38 +87,11 @@
 (include-book "orders")
 (include-book "zify")
 
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;;; Basic set facts
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-; Sets of argument lists end in (singleton nil).  The executable counterpart of
-; singleton cannot run (pair is constrained), and ACL2's attempt to evaluate
-; (singleton nil) leaves a hidden comment in its place, which blocks all
-; rules.  So singleton is disabled, with its executable counterpart, and
-; reasoned about by in-singleton.  Likewise insert and union2.
-
-(defthmz in-singleton
-  (equal (in a (singleton x))
-         (equal a x))
-  :hints (("Goal" :in-theory (enable singleton))))
-
-(defthmz singleton-not-0
-  (not (equal (singleton x) 0))
-  :hints (("Goal" :in-theory (enable singleton))))
-
-(defthmz in-insert
-  (equal (in a (insert x s))
-         (or (equal a x) (in a s)))
-  :hints (("Goal" :in-theory (enable insert))))
-
-;;; These lemmas belong in sets.lisp; the disables are local, and the
-;;; generated proofs disable the same runes in their hints.
-
-(defconst *zt-set-disables*
-  '(singleton (:e singleton) insert (:e insert) (:e union2)))
-
-(local (in-theory (disable singleton (:e singleton) insert (:e insert)
-                           (:e union2))))
+; Sets.lisp has in-singleton, singleton-not-0 and in-insert and disables
+; singleton and insert; base.lisp disables the executable counterparts of
+; singleton, union2 and insert, and defunz those of functions with constrained
+; ancestors (such as name$sub below).  So (singleton nil), which ends sets of
+; argument lists, is reasoned about by in-singleton.
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Utilities
@@ -396,7 +369,7 @@
        ,wterms ,props defthmz ,type-in
        (equal (in x (,type-fn)) (,pred x))
        :hints (("Goal" :use ,holds
-                :in-theory (e/d (,is-set) (,pred ,holds ,@*zt-set-disables*)))
+                :in-theory (e/d (,is-set) (,pred ,holds)))
                (witness x))))))
 
 (defun zt-table-event (name pred is-set props wterms)
@@ -481,8 +454,7 @@
                    (hints (or u-hints
                               (and auto
                                    `(("Goal" :in-theory
-                                      (e/d (,lemma)
-                                           (,pred ,@*zt-set-disables*)))
+                                      (e/d (,lemma) (,pred)))
                                      (witness ,set-term)))))
                    (wterms (zt-witness-terms hints)))
               (cond
@@ -502,7 +474,7 @@
                   (zt-pred-events pred body)
                   (and auto satisfies
                        `((defunz ,sub () (zsub x ,set0 ,satisfies) :gen-in t)
-                         (in-theory (disable ,sub (:e ,sub)))))
+                         (in-theory (disable ,sub))))
                   ;; The automatic proof: the membership of the set that texp
                   ;; denotes, then the obligation by witness.
                   (and auto
@@ -510,9 +482,8 @@
                           (,set-term) nil defthmdz ,lemma
                           (equal (in x ,set-term) (,pred x))
                           :hints (("Goal" :in-theory
-                                   (e/d (,@(and (not (quant-form-p body))
-                                                (list pred)))
-                                        ,*zt-set-disables*))
+                                   (enable ,@(and (not (quant-form-p body))
+                                                  (list pred))))
                                   ,@(and (zq-has-quantifier body)
                                          '((quant-rewrite)))))))
                   (and is-set (zt-is-set-events name pred hints props wterms))
