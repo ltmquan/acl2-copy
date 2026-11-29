@@ -29,6 +29,9 @@
 ;   ran-name   (subset (ran (name . args)) ran), with the obligation that fn
 ;              maps dom into ran (hints for it: :ran-hints)
 ;
+; As in Matt's zify, :props (zero-ary props) and :xhyps (terms in the
+; parameters and :args) are forced hypotheses of all of these but in-name.
+;
 ; In-name is proved with quant-rewrite, with fn disabled when it has a
 ; definition; the others are functional instances of the zify-g-* theorems
 ; below.  Name is disabled after in-name.
@@ -146,36 +149,49 @@
                          (zify-g-graph (lambda () ,call))
                          (zify-g-fn (lambda (,x) ,fn-call))))
 
+(defun zify-implies (hyps concl)
+  (declare (xargs :mode :program))
+  (cond ((null hyps) concl)
+        ((null (cdr hyps)) `(implies ,(car hyps) ,concl))
+        (t `(implies (and ,@hyps) ,concl))))
+
 (defun zify-props-conj (props)
   (declare (xargs :mode :program))
   (if props
       `(and ,@(pairlis$ props (make-list (len props))))
     t))
 
-(defun zify-instances (name call dom x fn-call ran ran-hints wrld)
+(defun zify-instances (name call dom x fn-call ran ran-hints uprops xhyps
+                             wrld)
 
 ; The funp, dom and apply theorems, as functional instances, under the props
-; of call.
+; of call, the user's props uprops and the hypotheses xhyps.  The generic
+; prop is instantiated with all of them.
 
   (declare (xargs :mode :program))
-  (let* ((props (cons 'zfc (set-difference-eq (zq-theorem-props call wrld)
-                                              '(zfc))))
-         (prop `(and ,@(pairlis$ props (make-list (len props))))))
+  (let* ((props (cons 'zfc
+                      (set-difference-eq
+                       (union-eq uprops
+                                 (zq-theorem-props (cons 'list (cons call xhyps))
+                                                   wrld))
+                       '(zfc))))
+         (prop `(and ,@(pairlis$ props (make-list (len props))) ,@xhyps))
+         (fhyps (pairlis-x1 'force (pairlis$ xhyps nil))))
     `(progn
        (defthmz ,(zify-name "FUNP-" name "")
-         (funp ,call)
+         ,(zify-implies fhyps `(funp ,call))
          :props ,props
          :hints (("Goal" :use (,(zify-fi 'zify-g-funp prop dom call x
                                          fn-call)))))
        (defthmz ,(zify-name "DOM-" name "")
-         (equal (dom ,call) ,dom)
+         ,(zify-implies fhyps `(equal (dom ,call) ,dom))
          :props ,props
          :hints (("Goal" :use (,(zify-fi 'zify-g-dom-is prop dom call x
                                          fn-call)))))
        (defthmz ,(zify-name "" name (concatenate 'string "-IS-"
                                                  (symbol-name (car fn-call))))
-         (implies (in ,x ,dom)
-                  (equal (apply ,call ,x) ,fn-call))
+         ,(zify-implies (cons `(in ,x ,dom) fhyps)
+                        `(equal (apply ,call ,x) ,fn-call))
          :props ,props
          :hints (("Goal" :use (,(zify-fi 'zify-g-apply prop dom call x
                                          fn-call)))))
@@ -183,7 +199,7 @@
               (let* ((rprops (zq-theorem-props ran wrld))
                      (all (append props (set-difference-eq rprops props))))
                 `((defthmz ,(zify-name "RAN-" name "")
-                    (subset (ran ,call) ,ran)
+                    ,(zify-implies fhyps `(subset (ran ,call) ,ran))
                     :props ,all
                     :hints (("Goal"
                              :use ((:functional-instance
@@ -198,7 +214,15 @@
                              ,@(cdr (assoc-equal "Goal" ran-hints)))
                             ,@(remove1-assoc-equal "Goal" ran-hints)))))))))
 
-(defun zify-events (name fn dom args ran ran-hints ctx state)
+(defun zify-translate-list (terms ctx wrld state)
+  (declare (xargs :mode :program :stobjs state))
+  (if (endp terms)
+      (value nil)
+    (er-let* ((first (acl2::translate (car terms) t nil t ctx wrld state))
+              (rest (zify-translate-list (cdr terms) ctx wrld state)))
+      (value (cons first rest)))))
+
+(defun zify-events (name fn dom args ran ran-hints props xhyps ctx state)
   (declare (xargs :mode :program :stobjs state))
   (let ((wrld (w state)))
     (mv-let (msg x params fn-call)
@@ -208,10 +232,27 @@
         (er-let* ((tdom (acl2::translate dom t nil t ctx wrld state))
                   (tran (if ran
                             (acl2::translate ran t nil t ctx wrld state)
-                          (value nil))))
+                          (value nil)))
+                  (txhyps (if (true-listp xhyps)
+                              (zify-translate-list xhyps ctx wrld state)
+                            (er soft ctx ":Xhyps must be a list of terms, ~
+                                          but it is ~x0."
+                                xhyps))))
           (let* ((dom-vars (term-vars-in-order
-                            (if tran (list 'cons tdom tran) tdom) nil)))
+                            (if tran (list 'cons tdom tran) tdom) nil))
+                 (xhyps-vars (term-vars-in-order (cons 'list txhyps) nil)))
             (cond
+             ((not (symbol-listp props))
+              (er soft ctx ":Props must be a list of symbols, but it is ~x0."
+                  props))
+             ((not (subsetp-eq props (strip-cars (table-alist 'zfc-table
+                                                              wrld))))
+              (er soft ctx
+                  ":Props must be props of the zfc table, but ~&0 ~#0~[is~/are~] ~
+                   not."
+                  (set-difference-eq props
+                                     (strip-cars (table-alist 'zfc-table
+                                                              wrld)))))
              ((member-eq x dom-vars)
               (er soft ctx
                   "The argument ~x0 of ~x1 occurs in the domain ~x2."
@@ -230,6 +271,11 @@
                   dom
                   (if ran (msg " or the codomain ~x0" ran) "")
                   (set-difference-eq dom-vars (append params args)) fn))
+             ((not (subsetp-eq xhyps-vars (append params args)))
+              (er soft ctx
+                  "The :xhyps mention ~&0, which must be among the parameters ~
+                   of ~x1 or in :args."
+                  (set-difference-eq xhyps-vars (append params args)) fn))
              ((or (eq x 'p) (member-eq 'p params) (member-eq 'p args))
               (er soft ctx
                   "Zify uses the variable P for pairs, so ~x0 and :args may ~
@@ -261,7 +307,7 @@
                     (make-event
                      (value (zify-instances ',name ',call ',tdom ',x
                                             ',fn-call ',tran ',ran-hints
-                                            (w state))))
+                                            ',props ',txhyps (w state))))
                     (zq-show-theorems
                      ,name
                      (,in-name
@@ -272,7 +318,7 @@
                                                (symbol-name f)))
                       ,@(and ran (list (zify-name "RAN-" name ""))))))))))))))))
 
-(defmacro zify (name fn &key dom args ran ran-hints)
+(defmacro zify (name fn &key dom args ran ran-hints props xhyps)
 
 ; As in Matt's zify: (name v2 ... vk . args) is the function, where v2 ...
 ; vk are the parameters of fn and args contains the other variables of dom.
@@ -281,4 +327,4 @@
       `(make-event (er soft 'zify "Zify needs a domain, :dom, for ~x0."
                        ',name))
     `(make-event (zify-events ',name ',fn ',dom ',args ',ran ',ran-hints
-                              'zify state))))
+                              ',props ',xhyps 'zify state))))
