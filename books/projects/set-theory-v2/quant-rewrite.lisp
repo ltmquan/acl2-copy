@@ -1823,10 +1823,20 @@
 ;;;   :rounds times); then the event itself is run.  So the proof is done once
 ;;;   more for each round.
 
-(defmacro defquants (&rest formulas)
+(defmacro defquants-of (owner &rest formulas)
+
+; As defquants, with the functions named after owner (owner$q1, ...), as for
+; the quantifiers of a defunz or defthmz named owner.
+
   `(make-event
-    (er-let* ((pr (elab-quantifiers '(list ,@formulas) nil 'defquants state)))
+    (er-let* ((pr (elab-quantifiers '(list ,@formulas) nil
+                                    ',(if owner (cons 'defquants owner)
+                                        'defquants)
+                                    state)))
       (value (cons 'progn (or (cdr pr) '((value-triple :none))))))))
+
+(defmacro defquants (&rest formulas)
+  `(defquants-of nil ,@formulas))
 
 (defun zqr-event-parts (event)
 
@@ -1849,7 +1859,8 @@
 (defun zqr-prepass (event rounds state)
   (declare (xargs :mode :program :stobjs state))
   (let* ((parts (zqr-event-parts event))
-         (ctx 'with-quant-functions))
+         (owner (and (not (eq (car event) 'thmz)) (cadr event)))
+         (ctx (if owner (cons (car event) owner) 'with-quant-functions)))
     (er-let* ((pr (elab-quantifiers (car parts) nil ctx state)))
       (cond
        ((cdr pr)
@@ -1879,7 +1890,8 @@
                   (value event))
                  (t
                   (value `(progn
-                            ,@(and missing `((defquants ,@missing)))
+                            ,@(and missing
+                                   `((defquants-of ,owner ,@missing)))
                             (with-quant-functions
                              ,(if mprops (zqr-add-props event mprops) event)
                              :rounds ,(1- rounds)))))))))))))))
@@ -2010,7 +2022,7 @@
             (wrld (w state)))
         (cond
          ((and missing retry)
-          (value `(progn (defquants ,@missing)
+          (value `(progn (defquants-of ,rule-name ,@missing)
                          (make-event
                           (zqr-simplify-set-event ',name ',rule-name ',hints
                                                   nil state)))))
