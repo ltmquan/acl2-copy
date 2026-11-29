@@ -29,6 +29,11 @@
 ;   (elementof S)                    elements of the set S, a term without
 ;                                    variables (ZF)
 ;   (setof e)                        sets whose elements are all of type e (ZF)
+;   (relationof e1 e2)               relations from e1 to e2: (setof (cons e1 e2))
+;   (functionof e1 e2)               functions from e1 into e2: relations from
+;                                    e1 to e2 that are functions whose domain
+;                                    contains every e1; only as the whole
+;                                    expression
 ;
 ; and :satisfies phi (as in defdata) conjoins phi, a term over x.
 ;
@@ -274,6 +279,12 @@
           (mv (msg "In ~x0, the set must be a term without variables." e)
               nil)
         (mv nil `(in ,v ,(cadr e))))))
+   ((and (consp e) (eq (car e) 'relationof) (= (len e) 3))
+    (texp-pred `(setof (cons ,(cadr e) ,(caddr e))) v self top wrld))
+   ((and (consp e) (eq (car e) 'functionof))
+    (mv (msg "Functionof is allowed only as the whole type expression of a ~
+              deftypez, but ~x0 is not." e)
+        nil))
    ((and (consp e) (eq (car e) 'setof) (= (len e) 2))
     (let ((y (if (eq v 'y) 'y1 'y)))
       (mv-let (m t1)
@@ -332,6 +343,8 @@
     (zt-enum-set (cadr (cadr e))))
    ((and (consp e) (eq (car e) 'elementof) (= (len e) 2))
     (cadr e))
+   ((and (consp e) (eq (car e) 'relationof) (= (len e) 3))
+    (texp-set `(setof (cons ,(cadr e) ,(caddr e))) self wrld))
    ((and (consp e) (eq (car e) 'setof) (= (len e) 2))
     (let ((s1 (texp-set (cadr e) self wrld)))
       (and s1 `(powerset ,s1))))
@@ -419,6 +432,29 @@
          '(:or (verify-guards ,pred)
                (value-triple :guards-not-verified)))))))
 
+(defun zt-functionof (texp satisfies self wrld)
+
+; (mv msg texp satisfies).  (functionof e1 e2) is (relationof e1 e2) with
+; :satisfies conjoining that x is a function whose domain contains every
+; object of type e1, so a function from e1 into e2.
+
+  (declare (xargs :mode :program))
+  (if (and (consp texp) (eq (car texp) 'functionof))
+      (if (not (= (len texp) 3))
+          (mv (msg "Functionof takes two type expressions, but got ~x0."
+                   texp)
+              nil nil)
+        (mv-let (m p1)
+          (texp-pred (cadr texp) 'a self nil wrld)
+          (if m
+              (mv m nil nil)
+            (let ((fn-cond `(and (funp x)
+                                 (forall a (implies ,p1 (in a (dom x)))))))
+              (mv nil
+                  `(relationof ,(cadr texp) ,(caddr texp))
+                  (if satisfies `(and ,fn-cond ,satisfies) fn-cond))))))
+    (mv nil texp satisfies)))
+
 (defun deftypez-fn (name texp opts ctx state)
   (declare (xargs :mode :program :stobjs state))
   (let* ((wrld (w state))
@@ -439,8 +475,12 @@
      ((ztype-entry name wrld)
       (er soft ctx "~x0 is already a type." name))
      (t
-      (let ((satisfies (cadr (assoc-keyword :satisfies opts)))
-            (is-set (cadr (assoc-keyword :is-set opts)))
+      (mv-let (m-fn texp satisfies)
+        (zt-functionof texp (cadr (assoc-keyword :satisfies opts))
+                       (cons name pred) wrld)
+      (if m-fn
+          (er soft ctx "~@0" m-fn)
+      (let ((is-set (cadr (assoc-keyword :is-set opts)))
             (u-hints (cadr (assoc-keyword :hints opts)))
             (props (cadr (assoc-keyword :props opts))))
         (let* ((core (if (and satisfies (zt-texp-recursive-p texp name))
@@ -480,7 +520,7 @@
                        (zt-pred-events core body0))
                   (zt-pred-events pred body)
                   (and auto satisfies
-                       `((defunz ,sub () (zsub x ,set0 ,satisfies) :gen-in t)
+                       `((defunz ,sub () (zsub x ,set0 ,satisfies))
                          (in-theory (disable ,sub))))
                   ;; The automatic proof: the membership of the set that texp
                   ;; denotes, then the obligation by witness.
@@ -490,12 +530,13 @@
                           (equal (in x ,set-term) (,pred x))
                           :hints (("Goal" :in-theory
                                    (enable ,@(and (not (quant-form-p body))
-                                                  (list pred))))
+                                                  (list pred))
+                                           ,@(and satisfies (list sub))))
                                   ,@(and (zq-has-quantifier body)
                                          '((quant-rewrite)))))))
                   (and is-set (zt-is-set-events name pred hints props wterms))
                   (list (zt-table-event name pred (and is-set t) props wterms))
-                  `((value-triple ',name)))))))))))))))
+                  `((value-triple ',name)))))))))))))))))
 
 (defmacro deftypez (name texp &rest opts)
   `(zq-quiet (deftypez-fn ',name ',texp ',opts 'deftypez state)))
