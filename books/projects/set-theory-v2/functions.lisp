@@ -43,7 +43,8 @@
           (witness (:tuple (car p)
                            (cdr p)
                            (apply f (car p)))
-                   p)))
+                   p
+                   (cdr p))))
 
 (in-theory (disable funp maps))
 
