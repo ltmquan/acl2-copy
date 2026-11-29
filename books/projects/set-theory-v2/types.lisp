@@ -240,6 +240,23 @@
       (acl2-numberp e) (stringp e) (characterp e)
       (eq e t) (eq e nil) (keywordp e)))
 
+(defun zt-occurs (x tree)
+  (declare (xargs :mode :program))
+  (cond ((eq x tree) t)
+        ((atom tree) nil)
+        (t (or (zt-occurs x (car tree)) (zt-occurs x (cdr tree))))))
+
+(defun zt-fresh-var (v n)
+
+; The first of y, y1, y2, ... that does not occur in the term v, as the bound
+; variable of a quantifier over the elements of v.
+
+  (declare (xargs :mode :program))
+  (let ((y (if (zp n) 'y (packn (list 'y n)))))
+    (if (zt-occurs y v)
+        (zt-fresh-var v (1+ n))
+      y)))
+
 (mutual-recursion
 
 (defun texp-pred (e v self top wrld)
@@ -286,7 +303,7 @@
               deftypez, but ~x0 is not." e)
         nil))
    ((and (consp e) (eq (car e) 'setof) (= (len e) 2))
-    (let ((y (if (eq v 'y) 'y1 'y)))
+    (let ((y (zt-fresh-var v 0)))
       (mv-let (m t1)
         (texp-pred (cadr e) y self nil wrld)
         (mv m `(forall ,y (implies (in ,y ,v) ,t1))))))
@@ -432,6 +449,52 @@
          '(:or (verify-guards ,pred)
                (value-triple :guards-not-verified)))))))
 
+(mutual-recursion
+
+(defun zt-setof-bridges (e self wrld)
+
+; For each (setof e1) in e with a set s1, innermost first, the pair (s1 p1),
+; p1 the predicate of e1 at y.  The automatic is-set proof first proves (equal (subset z s1)
+; (forall y (implies (in y z) p1))), an equality of two quantifiers, for each.
+
+  (declare (xargs :mode :program))
+  (cond
+   ((atom e) nil)
+   ((eq (car e) 'quote) nil)
+   ((and (eq (car e) 'relationof) (= (len e) 3))
+    (zt-setof-bridges `(setof (cons ,(cadr e) ,(caddr e))) self wrld))
+   ((and (eq (car e) 'setof) (= (len e) 2))
+    (let ((s1 (texp-set (cadr e) self wrld)))
+      (mv-let (m p1)
+        (texp-pred (cadr e) 'y self nil wrld)
+        (append (zt-setof-bridges (cadr e) self wrld)
+                (and s1 (not m) (list (list s1 p1)))))))
+   ((member-eq (car e) '(cons oneof or anyof))
+    (zt-setof-bridges-lst (cdr e) self wrld))
+   (t nil)))
+
+(defun zt-setof-bridges-lst (es self wrld)
+  (declare (xargs :mode :program))
+  (if (endp es)
+      nil
+    (append (zt-setof-bridges (car es) self wrld)
+            (zt-setof-bridges-lst (cdr es) self wrld))))
+)
+
+(defun zt-bridge-events (name pairs k)
+  (declare (xargs :mode :program))
+  (if (endp pairs)
+      nil
+    (cons `(local (defthmz ,(ztype-name name
+                                        (concatenate 'string "$BRIDGE-"
+                                                     (coerce (explode-atom k
+                                                                           10)
+                                                             'string)))
+                    (equal (subset z ,(car (car pairs)))
+                           (forall y (implies (in y z) ,(cadr (car pairs)))))
+                    :hints ((quant-rewrite))))
+          (zt-bridge-events name (cdr pairs) (1+ k)))))
+
 (defun zt-functionof (texp satisfies self wrld)
 
 ; (mv msg texp satisfies).  (functionof e1 e2) is (relationof e1 e2) with
@@ -525,15 +588,21 @@
                   ;; The automatic proof: the membership of the set that texp
                   ;; denotes, then the obligation by witness.
                   (and auto
-                       `((defthmz-with-props
-                          (,set-term) nil defthmdz ,lemma
-                          (equal (in x ,set-term) (,pred x))
-                          :hints (("Goal" :in-theory
-                                   (enable ,@(and (not (quant-form-p body))
-                                                  (list pred))
-                                           ,@(and satisfies (list sub))))
-                                  ,@(and (zq-has-quantifier body)
-                                         '((quant-rewrite)))))))
+                       `((encapsulate
+                           ()
+                           ,@(zt-bridge-events
+                              name (zt-setof-bridges texp (cons name pred)
+                                                     wrld)
+                              1)
+                           (defthmz-with-props
+                            (,set-term) nil defthmdz ,lemma
+                            (equal (in x ,set-term) (,pred x))
+                            :hints (("Goal" :in-theory
+                                     (enable ,@(and (not (quant-form-p body))
+                                                    (list pred))
+                                             ,@(and satisfies (list sub))))
+                                    ,@(and (zq-has-quantifier body)
+                                           '((quant-rewrite))))))))
                   (and is-set (zt-is-set-events name pred hints props wterms))
                   (list (zt-table-event name pred (and is-set t) props wterms))
                   `((value-triple ',name)))))))))))))))))
