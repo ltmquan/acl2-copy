@@ -597,6 +597,15 @@
            (simplify (cadr tail))
            (opts (if tail (zq-remove-keyword :gen-in opts) opts))
 
+; Option :gen-in-hints gives hints, as for defthm, for name$in (see gen-in).
+
+           (hints-tail (and (keyword-value-listp opts)
+                            (assoc-keyword :gen-in-hints opts)))
+           (gen-in-hints (cadr hints-tail))
+           (opts (if hints-tail
+                     (zq-remove-keyword :gen-in-hints opts)
+                   opts))
+
 ; Option :show-theorems nil omits the list of generated theorems, for macros
 ; such as definez that print their own list.
 
@@ -605,6 +614,9 @@
            (show (if show-tail (cadr show-tail) t))
            (opts (if show-tail (zq-remove-keyword :show-theorems opts) opts)))
       (cond
+       ((and hints-tail (not simplify))
+        (er soft ctx ":Gen-in-hints is for :gen-in t, which ~x0 does not have."
+            name))
        ((and simplify (quant-form-p body))
         (er soft ctx
             "~x0 is a quantifier, not a set, so :gen-in does not apply to ~
@@ -624,7 +636,9 @@
                               `((encapsulate
                                   ()
                                   (local (in-theory (enable ,name)))
-                                  (gen-in ,name))))
+                                  (gen-in ,name
+                                          ,@(and gen-in-hints
+                                                 `(:hints ,gen-in-hints))))))
                          (and show
                               `((zq-show-theorems
                                  ,name ,(zq-generated-theorem-names

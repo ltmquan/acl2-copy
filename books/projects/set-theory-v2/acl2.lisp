@@ -24,12 +24,10 @@
 
 ; With natp disabled, the rule v-omega$in is (in x (v-omega)) = (v-omega-p x).
 
-(encapsulate
-  ()
-  (local (in-theory (disable natp)))
-  (defundz v-omega ()
-    (union (zimg n (omega) (v n)))
-    :gen-in t))
+(defundz v-omega ()
+  (union (zimg n (omega) (v n)))
+  :gen-in t
+  :gen-in-hints (("Goal" :in-theory (disable natp))))
 
 ;;; V_n is increasing.
 
