@@ -9,6 +9,11 @@
 (include-book "std/testing/must-fail" :dir :system)
 (include-book "std/testing/assert-bang" :dir :system)
 
+; The disables of types.lisp are local there (the generated proofs disable
+; the same runes in their hints); the graphs below need them too.
+(local (in-theory (disable singleton (:e singleton) insert (:e insert)
+                           (:e union2))))
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Types that are sets, with the obligation proved automatically
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -82,6 +87,13 @@
 (deftypez nlist (listof nat))
 
 (deftypez tree (oneof 'leaf (cons tree tree)))
+
+; :satisfies on a recursive type applies to the whole value, not to every
+; tail: the recursion is on an auxiliary predicate, len3$corep.
+(deftypez len3 (listof nat) :satisfies (equal (len x) 3))
+
+(acl2::assert! (len3p '(1 2 3)))
+(acl2::assert! (not (len3p '(1 2))))
 
 (acl2::must-fail
  (deftypez nlist2 (listof nat) :is-set t))
@@ -167,6 +179,25 @@
 
 (definez ord-succ (a :ordinal) :all
   (insert a a))
+
+; A skipped function contract is not recorded in the signature.
+(definez nat-dec (n :nat) :nat
+  (if (zp n) 0 (- n 1))
+  :skip-function-contractp t)
+
+(acl2::assert! (null (cdr (assoc-eq :contract
+                                    (cdr (assoc-eq 'nat-dec
+                                                   (table-alist 'zsig-table
+                                                                (w state))))))))
+
+; Body contracts, as definec: the guards must be verified.
+(acl2::must-fail
+ (definez nat-car (n :nat) :nat
+   (car n)))
+
+(definez nat-car2 (n :nat) :all
+  (car n)
+  :skip-body-contractsp t)
 
 ; Types are type names only (keywords), as in definec.
 (acl2::must-fail
