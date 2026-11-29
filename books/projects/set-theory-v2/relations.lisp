@@ -31,6 +31,16 @@
   (zimg p (zsub q r (consp q)) (cdr p))
   :gen-in t)
 
+(defthmz in-dom-intro
+  (implies (in (cons x y) r)
+           (in x (dom r)))
+  :hints ((witness (cons x y))))
+
+(defthmz in-ran-intro
+  (implies (in (cons x y) r)
+           (in y (ran r)))
+  :hints ((witness (cons x y))))
+
 (in-theory (disable dom ran dom$in ran$in))
 
 (defunz inverse (r)
