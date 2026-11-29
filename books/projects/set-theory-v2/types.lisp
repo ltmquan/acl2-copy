@@ -84,7 +84,7 @@
 ; The tables ztype-table and zsig-table have guards that check their entries
 ; against the events that justify them.
 
-(include-book "zify")
+(include-book "acl2")
 
 ; Sets.lisp has in-singleton, singleton-not-0 and in-insert and disables
 ; singleton and insert; base.lisp disables the executable counterparts of
@@ -1019,10 +1019,11 @@
 ;;; Base types
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-; As in defdata's base: all (zt-allp), nat (natp), boolean and bool (booleanp),
-; integer (integerp).  Nat and boolean are sets.  All is not (it is a proper
-; class, which is not proved here).  Integer is a set in ZF, but negative
-; integers are encoded by ztriple and there is no set of them here yet.
+; As in defdata's base: all (zt-allp), nat (natp), boolean and bool
+; (booleanp), and the types of ACL2 objects below.  All is a proper class (not
+; proved here), and so are atom, cons and true-list, whose members may contain
+; any set.  The other ACL2 types are subsets of (acl2), so they are sets by
+; Separation: name$sub is the subset of (acl2) of the type.
 
 (defun zt-allp (x)
   (declare (xargs :guard t) (ignore x))
@@ -1042,7 +1043,57 @@
   :is-set t
   :hints ((witness (pair t nil))))
 
-(register-typez integer :predicate integerp)
+(defunz integer$sub () (zsub x (acl2) (integerp x)))
+
+(register-typez integer :predicate integerp
+  :is-set t
+  :hints ((witness (integer$sub))))
+
+(defunz pos$sub () (zsub x (acl2) (posp x)))
+
+(register-typez pos :predicate posp
+  :is-set t
+  :hints ((witness (pos$sub))))
+
+(defunz rational$sub () (zsub x (acl2) (rationalp x)))
+
+(register-typez rational :predicate rationalp
+  :is-set t
+  :hints ((witness (rational$sub))))
+
+(defunz acl2-number$sub () (zsub x (acl2) (acl2-numberp x)))
+
+(register-typez acl2-number :predicate acl2-numberp
+  :is-set t
+  :hints ((witness (acl2-number$sub))))
+
+(defunz character$sub () (zsub x (acl2) (characterp x)))
+
+(register-typez character :predicate characterp
+  :is-set t
+  :hints ((witness (character$sub))))
+
+(defunz string$sub () (zsub x (acl2) (stringp x)))
+
+(register-typez string :predicate stringp
+  :is-set t
+  :hints ((witness (string$sub))))
+
+(defunz symbol$sub () (zsub x (acl2) (symbolp x)))
+
+(register-typez symbol :predicate symbolp
+  :is-set t
+  :hints ((witness (symbol$sub))))
+
+(register-typez acl2 :predicate acl2p
+  :is-set t
+  :hints ((witness (acl2))))
+
+(register-typez atom :predicate atom)
+
+(register-typez cons :predicate consp)
+
+(register-typez true-list :predicate true-listp)
 
 ; The types of the books before this one.  None is a set.
 
