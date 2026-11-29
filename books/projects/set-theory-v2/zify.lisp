@@ -162,7 +162,7 @@
     t))
 
 (defun zify-instances (name call dom x fn-call ran ran-hints uprops xhyps
-                             wrld)
+                             has-def wrld)
 
 ; The funp, dom and apply theorems, as functional instances, under the props
 ; of call, the user's props uprops and the hypotheses xhyps.  The generic
@@ -182,19 +182,26 @@
          ,(zify-implies fhyps `(funp ,call))
          :props ,props
          :hints (("Goal" :use (,(zify-fi 'zify-g-funp prop dom call x
-                                         fn-call)))))
+                                         fn-call))
+                  ,@(and has-def
+                         `(:in-theory (disable ,(car fn-call)))))))
        (defthmz ,(zify-name "DOM-" name "")
          ,(zify-implies fhyps `(equal (dom ,call) ,dom))
          :props ,props
          :hints (("Goal" :use (,(zify-fi 'zify-g-dom-is prop dom call x
-                                         fn-call)))))
+                                         fn-call))
+                  ,@(and has-def
+                         `(:in-theory (disable ,(car fn-call)))))))
        (defthmz ,(zify-name "" name (concatenate 'string "-IS-"
                                                  (symbol-name (car fn-call))))
          ,(zify-implies (cons `(in ,x ,dom) fhyps)
                         `(equal (apply ,call ,x) ,fn-call))
          :props ,props
-         :hints (("Goal" :use (,(zify-fi 'zify-g-apply prop dom call x
-                                         fn-call)))))
+         :hints (("Goal" :use (,(let ((fi (zify-fi 'zify-g-apply prop dom call x
+                                                  fn-call)))
+                                 (if (eq x 'x) fi `(:instance ,fi (x ,x)))))
+                  ,@(and has-def
+                         `(:in-theory (disable ,(car fn-call)))))))
        ,@(and ran
               (let* ((rprops (zq-theorem-props ran wrld))
                      (all (append props (set-difference-eq rprops props))))
@@ -307,7 +314,8 @@
                     (make-event
                      (value (zify-instances ',name ',call ',tdom ',x
                                             ',fn-call ',tran ',ran-hints
-                                            ',props ',txhyps (w state))))
+                                            ',props ',txhyps ',has-def
+                                            (w state))))
                     (zq-show-theorems
                      ,name
                      (,in-name
@@ -328,3 +336,47 @@
                        ',name))
     `(make-event (zify-events ',name ',fn ',dom ',args ',ran ',ran-hints
                               ',props ',xhyps 'zify state))))
+
+;;; Prodn and zify*, as in Matt's zify.lisp.
+;;;
+;;; (prodn s1 ... sk) is the set of true lists (x1 ... xk) with each xi in si:
+;;; (cartesian s1 (cartesian s2 ... (cartesian sk (singleton nil)))).
+
+(defun prodn-fn (lst)
+  (if (endp lst)
+      (singleton nil)
+    (cartesian (car lst) (prodn-fn (cdr lst)))))
+
+(in-theory (disable (:e prodn-fn)))
+
+(defmacro prodn (&rest args)
+  `(prodn-fn (list ,@args)))
+
+(defun zify-nths (i k var)
+  (declare (xargs :mode :program))
+  (if (>= i k)
+      nil
+    (cons `(nth ,i ,var) (zify-nths (1+ i) k var))))
+
+(defmacro zify* (name fn arity &key dom ran ran-hints props xhyps params args
+                      fn* (fn*-var 'du) fn*-dcls)
+
+; As in Matt's zify*: fn is an ACL2 function of arity + (len params)
+; arguments, and fn* is introduced, (fn* du . params) = (fn (nth 0 du) ...
+; (nth arity-1 du) . params), so that (apply (name . params+args) (list x1
+; ... xk)) = (fn x1 ... xk . params).  Dom is a set of argument lists, such
+; as (prodn s1 ... sk).  Fn* defaults to fn followed by *.
+
+  (declare (xargs :guard (and (symbolp fn) (posp arity))))
+  (let ((fn* (or fn* (packn-pos (list fn "*") fn))))
+    `(progn
+       (defun ,fn* (,fn*-var ,@params)
+         ,@fn*-dcls
+         (,fn ,@(zify-nths 0 arity fn*-var) ,@params))
+       (zify ,name (,fn* ,fn*-var ,@params)
+             :dom ,dom
+             ,@(and args (list :args args))
+             ,@(and ran (list :ran ran))
+             ,@(and ran-hints (list :ran-hints ran-hints))
+             ,@(and props (list :props props))
+             ,@(and xhyps (list :xhyps xhyps))))))
