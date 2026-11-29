@@ -566,7 +566,15 @@
     (let* ((tail (and (keyword-value-listp opts)
                       (assoc-keyword :gen-in opts)))
            (simplify (cadr tail))
-           (opts (if tail (zq-remove-keyword :gen-in opts) opts)))
+           (opts (if tail (zq-remove-keyword :gen-in opts) opts))
+
+; Option :show-theorems nil omits the list of generated theorems, for macros
+; such as definez that print their own list.
+
+           (show-tail (and (keyword-value-listp opts)
+                           (assoc-keyword :show-theorems opts)))
+           (show (if show-tail (cadr show-tail) t))
+           (opts (if show-tail (zq-remove-keyword :show-theorems opts) opts)))
       (cond
        ((and simplify (quant-form-p body))
         (er soft ctx
@@ -588,9 +596,10 @@
                                   ()
                                   (local (in-theory (enable ,name)))
                                   (gen-in ,name))))
-                         `((zq-show-theorems
-                            ,name ,(zq-generated-theorem-names name
-                                                               opts)))))))))))
+                         (and show
+                              `((zq-show-theorems
+                                 ,name ,(zq-generated-theorem-names
+                                         name opts))))))))))))
 
 ;;; Output of the defining macros (defunz, definez, deftypez, zify, ...):
 ;;; errors, warnings from working out the events (for example that a new

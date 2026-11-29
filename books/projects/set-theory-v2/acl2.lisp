@@ -34,22 +34,6 @@
 
 ;;; V_n is increasing.
 
-(defthmz subset-0
-  (subset 0 x))
-
-(defthmz in-subset
-  (implies (and (subset x y) (in a x))
-           (in a y))
-  :hints ((witness a)))
-
-(defthmz subset-transitive
-  (implies (and (subset x y) (subset y z))
-           (subset x z)))
-
-(defthmz subset-powerset
-  (implies (subset x y)
-           (subset (powerset x) (powerset y))))
-
 (defthmz subset-v-1+
   (implies (natp n)
            (subset (v n) (v (+ 1 n)))))

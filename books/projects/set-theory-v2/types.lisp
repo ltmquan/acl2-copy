@@ -698,7 +698,7 @@
                 `((defunz ,name ,vars
                     ,@(and guard-p
                            `((declare (xargs :guard ,ic :verify-guards nil))))
-                    ,@dcls ,body ,@opts))
+                    ,@dcls ,body ,@opts :show-theorems nil))
                 ;; Body contracts, as definec: the guards must be verified
                 ;; unless :skip-body-contractsp.
                 (and guard-p
@@ -720,6 +720,9 @@
                            (:ret . ,ret)
                            (:contract . ,(and (not (eq oc t)) (not skip-fc)
                                               contract)))))
+                `((zq-show-theorems
+                   ,name ,(append (zq-generated-theorem-names name opts)
+                                  (list contract))))
                 (and gen-set `((definez-gen-set ,name ,ran-hints)))
                 `((value-triple ',name)))))))))))
 
