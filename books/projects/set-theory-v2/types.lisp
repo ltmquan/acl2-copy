@@ -166,7 +166,7 @@
 ; (kind name formula ,@args :props props), kind being defthmz or defthmdz,
 ; with the props of terms and extra.
 
-  `(make-event
+  `(zq-make-event
     (value (list* ',kind ',name ',formula
                   (append ',args
                           (list :props
@@ -178,7 +178,7 @@
 
 ; (table ztype-table 'name '(,@alist (:props . props))).
 
-  `(make-event
+  `(zq-make-event
     (value (list 'table 'ztype-table '',name
                  (list 'quote
                        (append ',alist
@@ -375,9 +375,9 @@
 ; the set that witnessed name$is-set and so are not among the ancestors of
 ; name$type.  Recording them lets defthmz and zify find them.
 
-      (make-event
-       `(table zq-fn-props-table ',',type-fn
-               ',(zt-thm-props ',type-in (w state)))))))
+      (zq-make-event
+       (value `(table zq-fn-props-table ',',type-fn
+               ',(zt-thm-props ',type-in (w state))))))))
 
 (defun zt-table-event (name pred is-set props wterms)
   (declare (xargs :mode :program))
@@ -559,13 +559,13 @@
                :rule-classes ,(if (eq t2 'all) nil :forward-chaining)))))))
 
 (defmacro deftypez-subtype (t1 t2 &key hints)
-  `(make-event
+  `(zq-make-event
     (mv-let (m ev)
       (zt-subtype-event ',t1 ',t2 :subtype ',hints (w state))
       (if m (er soft 'deftypez-subtype "~@0" m) (value ev)))))
 
 (defmacro deftypez-disjoint (t1 t2 &key hints)
-  `(make-event
+  `(zq-make-event
     (mv-let (m ev)
       (zt-subtype-event ',t1 ',t2 :disjoint ',hints (w state))
       (if m (er soft 'deftypez-disjoint "~@0" m) (value ev)))))
@@ -732,7 +732,7 @@
 ; induction on name when it is recursive (known once it is defined), with
 ; definec's rule classes.
 
-  `(make-event
+  `(zq-make-event
     (value
      (list 'defthmz ',contract ',formula
            :hints (or ',hints
@@ -875,7 +875,7 @@
 ; zify.  The ran obligation, that fn maps the domain into (R$type), follows
 ; from the contract fn-contract and the T$type-in rules.
 
-  `(make-event
+  `(zq-make-event
     (mv-let (m info)
       (zdomain ',fn (w state))
       (if m

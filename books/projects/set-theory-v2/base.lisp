@@ -178,28 +178,65 @@
                                     (list :props props)
                                     (thmz-remove-props args))))))))))
 
-;;; Output.  Defthmz runs under (with-output :off :all :on (error warning)
-;;; :stack :push ...), so that its auxiliary events (the functions for its
-;;; quantifiers, check-props, the make-events) print nothing, and the theorem
-;;; itself is under (with-output :stack :pop ...), with the output it would
-;;; have without defthmz.  With (table zq-settings :verbose t) everything is
-;;; under :pop.
+;;; Output.  The macros of this book (defunz, defthmz, and in other books
+;;; definez, deftypez, zify, ...) print the events they generate as ACL2
+;;; prints them, with their proofs, warnings and summaries, and hide only the
+;;; system events: the make-event and progn wrappers, tables, check-props.
+;;; A macro runs under (with-output :off (event summary) :stack :push ...),
+;;; which hides the wrappers; each event it generates is then either under
+;;; (with-output :stack :pop ...), with the output it would have on its own,
+;;; or, for a system event, under (with-output :off :all ...).  With
+;;; (table zq-settings :verbose t), the wrappers print too.
 
-(defun thmz-pop-final (ev)
+(defun zq-output-wrap (ev)
+  (declare (xargs :mode :program))
+  (cond ((and (consp ev) (eq (car ev) 'local))
+         `(local ,(zq-output-wrap (cadr ev))))
+        ((and (consp ev)
+              (member-eq (car ev)
+                         '(table value-triple check-props zq-show-theorems)))
+         `(with-output :off :all ,ev))
+        (t `(with-output :stack :pop ,ev))))
+
+(defun zq-output-wrap-lst (evs)
+  (declare (xargs :mode :program))
+  (if (endp evs)
+      nil
+    (cons (zq-output-wrap (car evs)) (zq-output-wrap-lst (cdr evs)))))
+
+(defun zq-output-progn (evs wrld)
+  (declare (xargs :mode :program))
+  (if (zq-verbose-p wrld)
+      `(with-output :stack :pop (progn ,@evs))
+    `(progn ,@(zq-output-wrap-lst evs))))
+
+(defmacro zq-quiet (form)
+
+; Form computes, in a make-event, the list of events.
+
+  `(with-output :off (event summary) :stack :push
+     (make-event (er-let* ((evs ,form))
+                   (value (zq-output-progn evs (w state)))))))
+
+(defmacro zq-make-event (form)
+
+; A make-event whose own summary is hidden; form computes the event.
+
+  `(zq-quiet (er-let* ((ev ,form)) (value (list ev)))))
+
+(defun thmz-final (ev)
   (declare (xargs :mode :program))
   (if (and (eq (car ev) 'progn)
            (consp (cadr ev))
            (eq (car (cadr ev)) 'check-props))
-      `(progn (with-output :off :all :on error ,(cadr ev))
-              (with-output :stack :pop ,(caddr ev)))
-    `(with-output :stack :pop ,ev)))
+      (cdr ev)
+    (list ev)))
 
-(defun thmz-props-event-out (event pos quiet state)
-  (declare (xargs :mode :program :stobjs state))
-  (er-let* ((ev (thmz-props-event event pos state)))
-    (value (if quiet (thmz-pop-final ev) ev))))
+(defun thmz-elaborate-event (event pos state)
 
-(defun thmz-elaborate-event-1 (event pos quiet state)
+; The events of a defthmz: the functions for its quantifiers, check-props, and
+; the theorem.
+
   (declare (xargs :mode :program :stobjs state))
   (if (zq-has-quantifier (nth pos event))
       (er-let* ((pr (elab-quantifiers (nth pos event) nil
@@ -209,28 +246,20 @@
                                       state)))
         (let ((event2 (update-nth pos (car pr) event)))
           (if (cdr pr)
-              (value `(progn ,(if quiet
-                                  `(with-output :off :all :on error
-                                     (progn ,@(cdr pr)))
-                                `(progn ,@(cdr pr)))
-                             (make-event
-                              (thmz-props-event-out ',event2 ,pos ,quiet
-                                                    state))))
-            (thmz-props-event-out event2 pos quiet state))))
-    (thmz-props-event-out event pos quiet state)))
-
-(defun thmz-elaborate-event (event pos state)
-  (declare (xargs :mode :program :stobjs state))
-  (if (zq-verbose-p (w state))
-      (er-let* ((ev (thmz-elaborate-event-1 event pos nil state)))
-        (value `(with-output :stack :pop ,ev)))
-    (thmz-elaborate-event-1 event pos t state)))
+              (value (append (cdr pr)
+                             `((zq-quiet
+                                (er-let* ((ev (thmz-props-event ',event2 ,pos
+                                                                state)))
+                                  (value (thmz-final ev)))))))
+            (er-let* ((ev (thmz-props-event event2 pos state)))
+              (value (thmz-final ev))))))
+    (er-let* ((ev (thmz-props-event event pos state)))
+      (value (thmz-final ev)))))
 
 (defun thmz-quantifiers-fn (event)
   (declare (xargs :mode :program))
   (let ((pos (if (eq (car event) 'thmz) 1 2)))
-    `(with-output :off :all :on (error warning) :stack :push
-       (make-event (thmz-elaborate-event ',event ,pos state)))))
+    `(zq-quiet (thmz-elaborate-event ',event ,pos state))))
 
 (defmacro thmz (&whole ev &rest args)
   (declare (ignore args))
@@ -545,7 +574,7 @@
            '(value-triple :invisible))))
 
 (defmacro zq-disable-executable (name)
-  `(make-event (zq-disable-executable-fn ',name state)))
+  `(zq-make-event (zq-disable-executable-fn ',name state)))
 
 (defun zq-remove-keyword (key opts)
   (declare (xargs :mode :program))
@@ -600,24 +629,6 @@
                               `((zq-show-theorems
                                  ,name ,(zq-generated-theorem-names
                                          name opts))))))))))))
-
-;;; Output of the defining macros (defunz, definez, deftypez, zify, ...):
-;;; errors, warnings from working out the events (for example that a new
-;;; function is generated for a quantifier), and the theorems generated
-;;; (zq-show-theorems prints regardless).  The events themselves run with only
-;;; errors on.  With (table zq-settings :verbose t), everything is printed.
-;;; Form computes, in a make-event, the list of events.
-
-(defun zq-quiet-progn (evs wrld)
-  (declare (xargs :mode :program))
-  (if (zq-verbose-p wrld)
-      `(with-output :stack :pop (progn ,@evs))
-    `(with-output :off :all :on error (progn ,@evs))))
-
-(defmacro zq-quiet (form)
-  `(with-output :off :all :on (error warning) :gag-mode nil :stack :push
-     (make-event (er-let* ((evs ,form))
-                   (value (zq-quiet-progn evs (w state)))))))
 
 (defmacro defunz (name args &rest rest)
 

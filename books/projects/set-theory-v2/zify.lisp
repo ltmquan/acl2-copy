@@ -257,19 +257,10 @@
               (rest (zify-translate-list (cdr terms) ctx wrld state)))
       (value (cons first rest)))))
 
-(defun zify-quiet (verbose form)
-
-; As in Matt's zify, output other than errors is off unless :verbose.  The
-; generated theorems are still printed, after.
-
-  (declare (xargs :mode :program))
-  (if verbose
-      form
-    `(with-output :off (:other-than error) :gag-mode nil ,form)))
-
 (defun zify-events (name fn dom args ran ran-hints props xhyps var verbose ctx
                           state)
-  (declare (xargs :mode :program :stobjs state))
+  (declare (xargs :mode :program :stobjs state)
+           (ignore verbose))
   (let ((wrld (w state)))
     (mv-let (msg x params fn-call)
       (zify-fn-parts fn wrld)
@@ -347,11 +338,7 @@
                      (has-def (getpropc f 'acl2::def-bodies nil wrld))
                      (in-name (zify-name "IN-" name "")))
                 (value
-                 `(progn
-                   ,(zify-quiet
-                     verbose
-                     `(progn
-                    (defunz ,name ,args
+                 `((defunz ,name ,args
                       (zimg ,x ,dom (cons ,x ,fn-call1)))
                     (encapsulate
                       ()
@@ -366,11 +353,11 @@
                                              fn-call1))))
                         :hints ((quant-rewrite))))
                     (in-theory (disable ,name (:e ,name)))
-                    (make-event
-                     (value (zify-instances ',name ',call ',tdom ',x
-                                            ',fn-call ',fn-call1 ',tran
-                                            ',ran-hints ',props ',txhyps
-                                            ',has-def (w state))))))
+                    (zq-quiet
+                     (value (cdr (zify-instances ',name ',call ',tdom ',x
+                                                 ',fn-call ',fn-call1 ',tran
+                                                 ',ran-hints ',props ',txhyps
+                                                 ',has-def (w state)))))
                    ,show)))))))))))
 
 (defmacro zify-default-dom-check (ctx)
@@ -378,7 +365,7 @@
 ; The default domain (acl2) is defined in the book acl2, which includes this
 ; one.
 
-  `(make-event
+  `(zq-make-event
     (if (acl2::function-symbolp 'acl2 (w state))
         (value '(value-triple :invisible))
       (er soft ',ctx
@@ -393,11 +380,13 @@
   (let ((ev `(zify-events ',name ',fn ',(or dom '(acl2)) ',args ',ran
                           ',ran-hints ',props ',xhyps ',var ',verbose 'zify
                           state)))
-    `(progn
-       ,@(and (null dom) '((zify-default-dom-check zify)))
-       ,(if verbose
-            `(make-event ,ev)
-          `(zq-quiet (er-let* ((ev ,ev)) (value (list ev))))))))
+    (let ((ev `(er-let* ((evs ,ev))
+                 (value (append ',(and (null dom)
+                                       '((zify-default-dom-check zify)))
+                                evs)))))
+      (if verbose
+          `(make-event (er-let* ((evs ,ev)) (value (cons 'progn evs))))
+        `(zq-quiet ,ev)))))
 
 ;;; Prodn and zify*, as in Matt's zify.lisp.
 ;;;
@@ -433,8 +422,9 @@
   (declare (xargs :guard (and (symbolp fn) (posp arity))))
   (let ((fn* (or fn* (packn-pos (list fn "*") (zify-pkg-witness fn))))
         (args (set-difference-eq args params)))
-    `(progn
-       ,@(and (null dom) '((zify-default-dom-check zify*)))
+    `(zq-quiet
+      (value
+       '(,@(and (null dom) '((zify-default-dom-check zify*)))
        (defun ,fn* (,fn*-var ,@params)
          ,@fn*-dcls
          (,fn ,@(zify-nths 0 arity fn*-var) ,@params))
@@ -447,4 +437,4 @@
              ,@(and props (list :props props))
              ,@(and xhyps (list :xhyps xhyps))
              :var ,var
-             :verbose ,verbose))))
+             :verbose ,verbose))))))

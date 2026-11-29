@@ -1954,4 +1954,4 @@
               :hints ((quant-rewrite)))))))))))
 
 (defmacro gen-in (name &key rule-name)
-  `(make-event (zqr-simplify-set-event ',name ',rule-name t state)))
+  `(zq-make-event (zqr-simplify-set-event ',name ',rule-name t state)))
