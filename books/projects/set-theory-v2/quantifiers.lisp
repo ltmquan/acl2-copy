@@ -176,6 +176,21 @@
         (zq-fresh-name prefix (1+ n) taken wrld)
       name)))
 
+(defun zq-name-prefix (ctx tag)
+
+; The prefix of the names generated for quantifiers (tag :q) and sets (:s,
+; :i).  When ctx is (macro . owner), as defunz and defthmz pass, the names are
+; owner$q1, owner$s1, ..., so books that do not include each other do not
+; generate the same name.  Otherwise zq$, zs$, zi$.
+
+  (declare (xargs :mode :program))
+  (if (and (consp ctx)
+           (symbolp (cdr ctx))
+           (cdr ctx))
+      (packn-pos (list (cdr ctx) (case tag (:q "$Q") (:s "$S") (t "$I")))
+                 (cdr ctx))
+    (case tag (:q 'zq$) (:s 'zs$) (t 'zi$))))
+
 (defun zsub-form-p (x)
   (declare (xargs :guard t))
   (and (true-listp x)
@@ -260,14 +275,38 @@
        (let ((pair (assoc-eq name (table-alist 'zs-alias-table wrld))))
          (if pair (cdr pair) name))))
 
+;;; The props of a term are those of its ancestors that are keys of zfc-table,
+;;; and those that zq-fn-props-table records for its ancestors.  An entry
+;;; fn -> props there says that the rules about fn hold under props, for a fn
+;;; whose dependence on them is not visible in its ancestors.  For example, a
+;;; set introduced as a Skolem witness, (name$type), whose existence was proved
+;;; with the props of the set that witnesses it.  Props are only hypotheses,
+;;; so an entry can only weaken the theorems that use it.
+
+(table zq-fn-props-table nil nil
+       :guard (and (symbolp key)
+                   (acl2::function-symbolp key world)
+                   (symbol-listp val)
+                   (subsetp-eq val (strip-cars (table-alist 'zfc-table
+                                                            world)))))
+
+(defun zq-fn-props (fns alist)
+  (declare (xargs :mode :program))
+  (if (endp fns)
+      nil
+    (union-eq (cdr (assoc-eq (car fns) alist))
+              (zq-fn-props (cdr fns) alist))))
+
 (defun zq-theorem-props (term wrld)
 
   (declare (xargs :mode :program))
   (let ((keys (strip-cars (table-alist 'zfc-table wrld))))
     (and keys
-         (intersection-eq keys
-                          (acl2::instantiable-ancestors
-                           (acl2::all-fnnames term) wrld nil)))))
+         (let ((anc (acl2::instantiable-ancestors (acl2::all-fnnames term)
+                                                   wrld nil)))
+           (union-eq (intersection-eq keys anc)
+                     (zq-fn-props anc (table-alist 'zq-fn-props-table
+                                                   wrld)))))))
 
 ;;; The table guard.  As zfc-table-guard in base.lisp checks that an entry
 ;;; names the event that its macro would produce, an entry
@@ -929,7 +968,8 @@
                                       (g (nth 2 g))
                                       (t args)))
                     (name (or old
-                              (zq-fresh-name 'zq$ 1 (strip-cdrs pending)
+                              (zq-fresh-name (zq-name-prefix ctx :q) 1
+                                             (strip-cdrs pending)
                                              wrld))))
               (er-progn
                (if old
@@ -983,7 +1023,8 @@
                                 (g (nth 2 g))
                                 (t args)))
               (name (or old
-                        (zq-fresh-name (if (eq tag :zsub) 'zs$ 'zi$) 1
+                        (zq-fresh-name (zq-name-prefix ctx (if (eq tag :zsub) :s :i))
+                                       1
                                        (strip-cdrs pending) wrld))))
         (er-progn
          (if old

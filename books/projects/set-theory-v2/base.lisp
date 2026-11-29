@@ -181,7 +181,11 @@
 (defun thmz-elaborate-event (event pos state)
   (declare (xargs :mode :program :stobjs state))
   (if (zq-has-quantifier (nth pos event))
-      (er-let* ((pr (elab-quantifiers (nth pos event) nil (car event) state)))
+      (er-let* ((pr (elab-quantifiers (nth pos event) nil
+                                      (if (eq (car event) 'thmz)
+                                          'thmz
+                                        (cons (car event) (cadr event)))
+                                      state)))
         (let ((event2 (update-nth pos (car pr) event)))
           (if (cdr pr)
               (value `(progn ,@(cdr pr)
@@ -560,12 +564,14 @@
 ; (defunz name args dcl ... dcl body option ... option)
 
   `(make-event
-    (er-let* ((evs (defunz-fn ',name ',args ',rest nil 'defunz state)))
+    (er-let* ((evs (defunz-fn ',name ',args ',rest nil '(defunz . ,name)
+                              state)))
       (value (cons 'progn evs)))))
 
 (defmacro defundz (name args &rest rest)
   `(make-event
-    (er-let* ((evs (defunz-fn ',name ',args ',rest t 'defundz state)))
+    (er-let* ((evs (defunz-fn ',name ',args ',rest t '(defundz . ,name)
+                              state)))
       (value (cons 'progn evs)))))
 
 (defun mutual-recursionz-defs (forms names pending ctx wrld state)
