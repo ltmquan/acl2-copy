@@ -1572,19 +1572,36 @@
                 (list* ci (cons (nth 5 info-i) (cdr ci))
                        (append (cdr ex) (cdr rest)))))))))
 
-(defun zqr-justification (pair wrld)
+(defun zqr-goal-theory (ens off wrld)
+
+; The runes enabled in ens, the goal's enabled structure, except the rewrite
+; rules of the theorems named in off, as a quoted theory.  An :in-theory hint
+; such as (disable ...) is relative to the world's theory, not the goal's (see
+; :DOC hints), so it would undo the goal's own :in-theory.
+
+  (declare (xargs :mode :program))
+  (list 'quote
+        (acl2::loop$ for r in (acl2::universal-theory-fn :here wrld)
+                     when (and (acl2::enabled-runep r ens wrld)
+                               (not (and (eq (car r) :rewrite)
+                                         (member-eq (cadr r) off))))
+                     collect r)))
+
+(defun zqr-justification (pair ens wrld)
 
 ; Returns (mv hint-keywords generalize-terms) for the goal
-; (implies (not (equal call new)) clause).
+; (implies (not (equal call new)) clause).  Ens is the goal's enabled
+; structure: the justification is proved in the goal's theory, without the
+; by-multiplicity rules.
 
   (declare (xargs :mode :program))
   (let* ((call (nth 0 pair))
          (new (nth 1 pair))
          (kind (nth 2 pair))
-         (theory `(disable ,@(zqr-by-multiplicity-runes
-                              (zqr-binder-names-q (table-alist 'zq-table
-                                                               wrld))
-                              wrld))))
+         (off (zqr-by-multiplicity-runes
+               (zqr-binder-names-q (table-alist 'zq-table wrld))
+               wrld))
+         (theory (zqr-goal-theory ens off wrld)))
     (cond
      ((eq kind :set)
       ; Extensionality, and subset in both directions at its witnesses.
@@ -1728,7 +1745,12 @@
              (acl2::generalize-termlist-cp clause '(,(cdr mode) zqw)))))
    ((zqr-find-pending (car clause) pending)
     (mv-let (kw gen)
-      (zqr-justification (zqr-find-pending (car clause) pending) world)
+      (zqr-justification (zqr-find-pending (car clause) pending)
+                         (acl2::access acl2::rewrite-constant
+                                       (acl2::access acl2::prove-spec-var pspv
+                                                     :rewrite-constant)
+                                       :current-enabled-structure)
+                         world)
       (value `(:computed-hint-replacement
                ((zqr-computed '(:beta . ,gen) ',laws pspv nil
                               ',(list* (nth 0 (zqr-find-pending (car clause)
