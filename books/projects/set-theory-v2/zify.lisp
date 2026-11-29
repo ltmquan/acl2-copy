@@ -34,8 +34,8 @@
 ; Also as there, the pair variable p can be changed with :var, a unary
 ; symbol fn has argument fn-arg, a function returning (mv v1 ... vk) is
 ; treated as returning (list v1 ... vk), and output is off unless :verbose
-; (the generated theorems are still printed).  Unlike Matt's zify, :dom has
-; no default.
+; (the generated theorems are still printed).  As in Matt's zify, :dom
+; defaults to (acl2), the set of ACL2 objects, which needs the book acl2.
 ;
 ; In-name is proved with quant-rewrite, with fn disabled when it has a
 ; definition; the others are functional instances of the zify-g-* theorems
@@ -363,20 +363,31 @@
                                             ',has-def (w state))))))
                    ,show)))))))))))
 
+(defmacro zify-default-dom-check (ctx)
+
+; The default domain (acl2) is defined in the book acl2, which includes this
+; one.
+
+  `(make-event
+    (if (acl2::function-symbolp 'acl2 (w state))
+        (value '(value-triple :invisible))
+      (er soft ',ctx
+          "Without :dom, the domain is (acl2), which needs the book acl2."))))
+
 (defmacro zify (name fn &key dom args ran ran-hints props xhyps (var 'p)
                      verbose)
 
 ; As in Matt's zify: (name v2 ... vk . args) is the function, where v2 ...
 ; vk are the parameters of fn and args contains the other variables of dom.
 
-  (if (null dom)
-      `(make-event (er soft 'zify "Zify needs a domain, :dom, for ~x0."
-                       ',name))
-    (let ((ev `(zify-events ',name ',fn ',dom ',args ',ran ',ran-hints
-                            ',props ',xhyps ',var ',verbose 'zify state)))
-      (if verbose
-          `(make-event ,ev)
-        `(zq-quiet (er-let* ((ev ,ev)) (value (list ev))))))))
+  (let ((ev `(zify-events ',name ',fn ',(or dom '(acl2)) ',args ',ran
+                          ',ran-hints ',props ',xhyps ',var ',verbose 'zify
+                          state)))
+    `(progn
+       ,@(and (null dom) '((zify-default-dom-check zify)))
+       ,(if verbose
+            `(make-event ,ev)
+          `(zq-quiet (er-let* ((ev ,ev)) (value (list ev))))))))
 
 ;;; Prodn and zify*, as in Matt's zify.lisp.
 ;;;
@@ -405,18 +416,21 @@
 ; As in Matt's zify*: fn is an ACL2 function of arity + (len params)
 ; arguments, and fn* is introduced, (fn* du . params) = (fn (nth 0 du) ...
 ; (nth arity-1 du) . params), so that (apply (name . params+args) (list x1
-; ... xk)) = (fn x1 ... xk . params).  Dom is a set of argument lists, such
-; as (prodn s1 ... sk).  Fn* defaults to fn followed by *.
+; ... xk)) = (fn x1 ... xk . params).  Dom is a set of argument lists, by
+; default (prodn (acl2) ... (acl2)) with arity factors.  Fn* defaults to fn
+; followed by *.
 
   (declare (xargs :guard (and (symbolp fn) (posp arity))))
   (let ((fn* (or fn* (packn-pos (list fn "*") fn)))
         (args (set-difference-eq args params)))
     `(progn
+       ,@(and (null dom) '((zify-default-dom-check zify*)))
        (defun ,fn* (,fn*-var ,@params)
          ,@fn*-dcls
          (,fn ,@(zify-nths 0 arity fn*-var) ,@params))
        (zify ,name (,fn* ,fn*-var ,@params)
-             :dom ,dom
+             :dom ,(or dom
+                       `(prodn ,@(make-list arity :initial-element '(acl2))))
              ,@(and args (list :args args))
              ,@(and ran (list :ran ran))
              ,@(and ran-hints (list :ran-hints ran-hints))
