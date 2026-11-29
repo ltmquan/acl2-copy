@@ -11,18 +11,18 @@
   (zsub x a (in x b)))
 
 (assert-event (equal (len (acl2::formals 'tinter (w state))) 2))
-(assert-event (acl2::getpropc 'tinter$comprehension 'acl2::theorem nil
+(assert-event (acl2::getpropc 'tinter$set$comprehension 'acl2::theorem nil
                               (w state)))
-(assert-event (assoc-eq 'tinter$prop (table-alist 'zfc-table (w state))))
+(assert-event (assoc-eq 'tinter$set$prop (table-alist 'zfc-table (w state))))
 
-; The props of a theorem are found from its functions: tinter$prop here.
+; The props of a theorem are found from its functions: tinter$set$prop here.
 (defthmz in-tinter
   (equal (in z (tinter a b))
          (and (in z a) (in z b))))
 
 (assert-event
  (equal (acl2::formula 'in-tinter nil (w state))
-        '(implies (if (force (zfc)) (force (tinter$prop)) 'nil)
+        '(implies (if (force (zfc)) (force (tinter$set$prop)) 'nil)
                   (equal (in z (tinter a b))
                          (if (in z a) (in z b) 'nil)))))
 
@@ -50,7 +50,7 @@
 
 (assert-event
  (equal (acl2::formula 'zsub-is-tinter nil (w state))
-        '(implies (if (force (zfc)) (force (tinter$prop)) 'nil)
+        '(implies (if (force (zfc)) (force (tinter$set$prop)) 'nil)
                   (equal (tinter u v) (tinter u v)))))
 
 ; A set-builder whose set is not a variable is looked up in general form, with
@@ -84,7 +84,7 @@
          (in z a)))
 
 (assert-event
- (acl2::member-equal '(force (tinter$prop))
+ (acl2::member-equal '(force (tinter$set$prop))
                      (acl2::flatten-ands-in-lit
                       (cadr (acl2::formula 'self-tinter-is-identity nil
                                            (w state))))))
@@ -129,7 +129,7 @@
 
 ; Zfc-table refuses an entry that does not name the event zsub-define makes.
 (acl2::must-fail
- (table zfc-table 'tinter$prop '(zsub tinter (a b) x a (not (in x b)) nil)))
+ (table zfc-table 'tinter$set$prop '(zsub tinter$set (a b) x a (not (in x b)) nil)))
 
 ;;; Matching
 
@@ -162,3 +162,41 @@
  (thmz (equal (zsub x c (in c (pair x x))) 0)))
 
 (table zq-settings :new-function :warn)
+
+;;; A defunz set is a defun around its set function
+
+; Tinter has a definition rule, the call of tinter$set.
+(assert-event
+ (equal (acl2::body 'tinter nil (w state)) '(tinter$set a b)))
+
+; Disabled, tinter is opaque: its comprehension rule cannot be reached, and
+; only theorems about tinter itself (here in-tinter) apply.
+(acl2::must-fail
+ (thmz (implies (and (in z a) (in z b)) (in z (tinter a b)))
+       :hints (("Goal" :in-theory (disable tinter in-tinter)))))
+
+(thmz (implies (and (in z a) (in z b)) (in z (tinter a b)))
+      :hints (("Goal" :in-theory (disable tinter))))
+
+; A set-builder with tinter's formula becomes a call of tinter, not of
+; tinter$set.
+(defthmz in-zsub-is-tinter
+  (implies (and (in z u) (in z v))
+           (in z (zsub y u (in y v))))
+  :rule-classes nil)
+
+(assert-event
+ (equal (caddr (acl2::formula 'in-zsub-is-tinter nil (w state)))
+        '(in z (tinter u v))))
+
+; Defundz disables the wrapper.
+(defundz tinter-d (a b)
+  (zsub x a (and (in x b) (in x a))))
+
+(assert-event
+ (not (acl2::enabled-runep '(:definition tinter-d) (acl2::ens state)
+                           (w state))))
+
+; Zs-alias-table refuses a function that is not the wrapper of the set.
+(acl2::must-fail
+ (table zs-alias-table 'tinter$set 'tdiff))

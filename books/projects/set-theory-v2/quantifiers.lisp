@@ -232,6 +232,34 @@
   (or (cdr (assoc-equal key pending))
       (zs-lookup-table key (table-alist 'zfc-table wrld) wrld)))
 
+(defun zs-alias-guard (key val wrld)
+
+; Key -> val is accepted only if val is defined by a defun whose body is the
+; call of key on val's formals.  So replacing a call of key by the same call of
+; val does not change its meaning.
+
+  (declare (xargs :mode :program))
+  (and (symbolp key)
+       (symbolp val)
+       (acl2::function-symbolp key wrld)
+       (acl2::function-symbolp val wrld)
+       (let ((formals (acl2::formals val wrld)))
+         (and (equal (acl2::formals key wrld) formals)
+              (equal (acl2::body val nil wrld) (cons key formals))))))
+
+(table zs-alias-table nil nil
+       :guard (acl2::strict-table-guard (zs-alias-guard key val world)))
+
+(defun zs-alias (name wrld)
+
+; The function that sets with name's formula become calls of: the defunz
+; whose body calls name, if there is one, else name.
+
+  (declare (xargs :mode :program))
+  (and name
+       (let ((pair (assoc-eq name (table-alist 'zs-alias-table wrld))))
+         (if pair (cdr pair) name))))
+
 (defun zq-theorem-props (term wrld)
 
   (declare (xargs :mode :program))
@@ -938,9 +966,9 @@
                      (term-list-vars-in-order (list ts tu) nil)
                      (list xv)))
               (key (zs-key tag args xv ts tu))
-              (old (zs-lookup key pending wrld))
+              (old (zs-alias (zs-lookup key pending wrld) wrld))
               (m (and (not old) (zq-match-set tag xv ts tu pending wrld)))
-              (old (if m (car m) old))
+              (old (if m (zs-alias (car m) wrld) old))
               (g (and (not old)
                       (zq-gen-parts (list (nth 6 p) (nth 7 p)) (list xv))))
               (ts (if g (car (nth 0 g)) ts))

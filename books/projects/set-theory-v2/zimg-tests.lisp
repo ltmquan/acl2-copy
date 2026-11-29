@@ -10,18 +10,18 @@
 (defunz singletons (a)
   (zimg x a (pair x x)))
 
-(assert-event (acl2::getpropc 'singletons$replacement 'acl2::theorem nil
+(assert-event (acl2::getpropc 'singletons$set$replacement 'acl2::theorem nil
                               (w state)))
-(assert-event (acl2::getpropc 'singletons$member 'acl2::theorem nil
+(assert-event (acl2::getpropc 'singletons$set$member 'acl2::theorem nil
                               (w state)))
-(assert-event (assoc-eq 'singletons$prop (table-alist 'zfc-table (w state))))
+(assert-event (assoc-eq 'singletons$set$prop (table-alist 'zfc-table (w state))))
 
 (defthmz singleton-in-singletons
   (implies (in z a)
            (in (pair z z) (singletons a))))
 
 (assert-event
- (acl2::member-equal '(force (singletons$prop))
+ (acl2::member-equal '(force (singletons$set$prop))
                      (acl2::flatten-ands-in-lit
                       (cadr (acl2::formula 'singleton-in-singletons nil
                                            (w state))))))
@@ -29,7 +29,7 @@
 (defthmz in-singletons-elim
   (implies (in y (singletons a))
            (exists x (and (in x a) (equal y (pair x x)))))
-  :hints (("Goal" :in-theory (enable singletons$replacement))
+  :hints (("Goal" :in-theory (enable singletons$set$replacement))
           (quant::skosimp) (quant::inst?)))
 
 ; A function as a set: its graph.
@@ -50,7 +50,7 @@
 
 (assert-event
  (equal (acl2::formula 'zimg-is-singletons nil (w state))
-        '(implies (if (force (zfc)) (force (singletons$prop)) 'nil)
+        '(implies (if (force (zfc)) (force (singletons$set$prop)) 'nil)
                   (equal (singletons b) (singletons b)))))
 
 ; A new image gets a generated function and its prop.
@@ -78,7 +78,7 @@
  (thmz (equal (zimg x (pair x x) (pair x x)) 0)))
 
 (acl2::must-fail
- (table zfc-table 'singletons$prop '(zimg singletons (a) x a (cons x x) nil)))
+ (table zfc-table 'singletons$set$prop '(zimg singletons$set (a) x a (cons x x) nil)))
 
 ; A bound variable is renamed when it occurs anywhere in the term printed,
 ; not only in the arguments of the set.

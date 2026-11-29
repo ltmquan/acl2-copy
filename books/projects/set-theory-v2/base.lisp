@@ -318,9 +318,19 @@
                         rest))))
         (t :bad)))
 
-(defun defunz-set-events (name args dcls body kind ctx wrld state)
+(defun defunz-set-events (name args dcls body kind disable ctx wrld state)
+
+; Name is defined by defun as a call of name$set, the function for the set:
+; (defun name args (name$set . args)).  Name$set is introduced by zsub-define
+; or zimg-events, as Matt's zsub does, with its rules ($comprehension or
+; $replacement) under the hypothesis name$set$prop.  So name has a definition
+; rule, as for any defunz, and (disable name) makes it opaque.  Zs-alias-table
+; maps name$set to name, so that later sets with the same formula become calls
+; of name.
+
   (declare (xargs :mode :program :stobjs state))
-  (let ((terms (zq-set-guard-terms (zq-dcl-items dcls) wrld)))
+  (let ((terms (zq-set-guard-terms (zq-dcl-items dcls) wrld))
+        (inner (packn-pos (list name '$set) name)))
     (if (eq terms :bad)
         (er soft ctx
             "Only guards (xargs :guard and type declarations) are supported ~
@@ -330,7 +340,7 @@
         (let* ((xv (cadr body))
                (guard (and terms `(and ,@terms)))
                (key (zs-key kind args xv (nth 2 p) (nth 3 p)))
-               (old (zs-lookup key (nth 4 p) wrld)))
+               (old (zs-alias (zs-lookup key (nth 4 p) wrld) wrld)))
           (pprogn
            (if old
                (acl2::warning$ ctx "Zq"
@@ -341,10 +351,15 @@
              state)
            (value (append (nth 5 p)
                           (if (eq kind :zsub)
-                              `((zsub-define ,name ,args ,xv ,(nth 0 p)
+                              `((zsub-define ,inner ,args ,xv ,(nth 0 p)
                                              ,(nth 1 p) ,guard))
-                            (zimg-events name args xv (nth 0 p) (nth 1 p)
-                                         (nth 2 p) (nth 3 p) guard))))))))))
+                            (zimg-events inner args xv (nth 0 p) (nth 1 p)
+                                         (nth 2 p) (nth 3 p) guard))
+                          `((table zq-display-table ',inner
+                                   '(,args ,kind ,xv (,(nth 2 p) ,(nth 3 p))))
+                            (,(if disable 'defund 'defun) ,name ,args ,@dcls
+                             (,inner ,@args))
+                            (table zs-alias-table ',inner ',name))))))))))
 
 (defun defunz-events (name args dcls body opts disable ctx state)
 
@@ -418,9 +433,9 @@
            quantifier at the top, but ~x0 has ~x1."
           name opts))
      ((zsub-form-p body)
-      (defunz-set-events name args dcls body :zsub ctx wrld state))
+      (defunz-set-events name args dcls body :zsub disable ctx wrld state))
      ((zimg-form-p body)
-      (defunz-set-events name args dcls body :zimg ctx wrld state))
+      (defunz-set-events name args dcls body :zimg disable ctx wrld state))
      (t
       (er-let* ((pr (elab-quantifiers body verify ctx state)))
         (value (append (cdr pr)
@@ -1087,7 +1102,7 @@
 (defthmdz in-dom
   (equal (in x (dom r))
          (exists y (in (cons x y) r)))
-  :hints (("Goal" :in-theory (disable dom$replacement)
+  :hints (("Goal" :in-theory (disable dom)
                   :cases ((in x (dom r))))))
 
 (in-theory (disable dom))
@@ -1112,7 +1127,7 @@
 (defthmdz in-ran
   (equal (in y (ran r))
          (exists x (in (cons x y) r)))
-  :hints (("Goal" :in-theory (disable ran$replacement)
+  :hints (("Goal" :in-theory (disable ran)
                   :cases ((in y (ran r))))))
 
 (in-theory (disable ran))
@@ -1162,7 +1177,8 @@
                   (and (consp p)
                        (in (car p) (dom f))
                        (equal (cdr p) (apply f (car p))))))
-  :hints ((witness (:tuple (car p)
+  :hints (("Goal" :in-theory (enable in-dom))
+          (witness (:tuple (car p)
                            (cdr p)
                            (apply f (car p)))
                    p)))
@@ -1185,12 +1201,13 @@
 (defthmz in-ran-restrict-implies-in-cons
   (implies (in y (ran-restrict f c))
            (exists x (and (in x c)
-                          (in (cons x y) f)))))
+                          (in (cons x y) f))))
+  :hints (("Goal" :in-theory (enable in-ran restrict))))
 
 (defthmz in-cons-implies-in-ran-restrict
   (implies (and (in x c) (in (cons x y) f))
            (in y (ran-restrict f c)))
-  :hints (("Goal" :in-theory (enable in-ran))
+  :hints (("Goal" :in-theory (enable in-ran restrict))
           (witness x)))
 
 (defthmz in-ran-restrict
