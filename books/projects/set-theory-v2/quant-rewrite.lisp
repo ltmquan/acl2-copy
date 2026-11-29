@@ -242,15 +242,27 @@
         ((endp (cdr terms)) (car terms))
         (t `(if ,(car terms) ,(zqr-conjoin (cdr terms)) 'nil))))
 
+(defun zqr-canonical-bound-p (x)
+
+; X is a canonical bound variable, zq-b0, zq-b1, ... (zq-canonical-vars).
+
+  (declare (xargs :mode :program))
+  (let ((s (symbol-name x)))
+    (and (< 4 (length s))
+         (equal (subseq s 0 4) "ZQ-B"))))
+
 (mutual-recursion
  (defun zqr-shape (term)
 
-; Term with its variables replaced by v: conjuncts are sorted by shape, so
-; that the order of conjuncts does not matter for matching, whatever the
-; names of the variables.
+; Term with its variables replaced by v, except the canonical bound
+; variables: conjuncts are sorted by shape, so that the order of conjuncts
+; does not matter for matching, whatever the names of the free variables.
+; Once the bound variables are renamed canonically, conjuncts that differ
+; only in which bound variables they mention are sorted too.
 
    (declare (xargs :mode :program))
-   (cond ((acl2::variablep term) 'v)
+   (cond ((acl2::variablep term)
+          (if (zqr-canonical-bound-p term) term 'v))
          ((acl2::fquotep term) term)
          (t (cons (car term) (zqr-shape-lst (cdr term))))))
  (defun zqr-shape-lst (terms)
@@ -347,22 +359,68 @@
                   (cdr (car cands)))
             (zqr-norm-cands (cdr cands))))))
 
-(defun zqr-find (kind bound tbody wrld)
+(defun zqr-cons-each (x ls)
+  (declare (xargs :mode :program))
+  (if (endp ls)
+      nil
+    (cons (cons x (car ls)) (zqr-cons-each x (cdr ls)))))
 
-; Nil, or a call of a function in zq-table whose formula, normalized, the
-; normalized formula (kind bound tbody) is an instance of, with bound matched
-; in order.
+(defun zqr-insert-everywhere (x l)
+  (declare (xargs :mode :program))
+  (if (endp l)
+      (list (list x))
+    (cons (cons x l)
+          (zqr-cons-each (car l) (zqr-insert-everywhere x (cdr l))))))
+
+(defun zqr-insert-everywhere-lst (x ps)
+  (declare (xargs :mode :program))
+  (if (endp ps)
+      nil
+    (append (zqr-insert-everywhere x (car ps))
+            (zqr-insert-everywhere-lst x (cdr ps)))))
+
+(defun zqr-permutations (l)
+
+; The permutations of l, l itself first.
 
   (declare (xargs :mode :program))
-  (let* ((tbody (zqr-normalize tbody))
-         (balist (zq-canonical-vars 'zq-b 0 bound))
-         (best (zq-match-cands
-                (zqr-norm-cands
-                 (zq-table-cands (table-alist 'zq-table wrld) nil wrld))
-                (list kind (len bound))
-                (list (acl2::sublis-var balist tbody))
-                (strip-cdrs balist) nil)))
-    (and best (cons (nth 0 best) (nth 1 best)))))
+  (if (endp l)
+      (list nil)
+    (zqr-insert-everywhere-lst (car l) (zqr-permutations (cdr l)))))
+
+(defconst *zqr-max-permuted* 4)
+
+(defun zqr-find-perms (perms kind tbody cands)
+  (declare (xargs :mode :program))
+  (if (endp perms)
+      nil
+    (let* ((balist (zq-canonical-vars 'zq-b 0 (car perms)))
+           (best (zq-match-cands
+                  cands
+                  (list kind (len (car perms)))
+                  (list (zqr-normalize (acl2::sublis-var balist tbody)))
+                  (strip-cdrs balist) nil)))
+      (if best
+          (cons (cons (nth 0 best) (nth 1 best)) (car perms))
+        (zqr-find-perms (cdr perms) kind tbody cands)))))
+
+(defun zqr-find (kind bound tbody wrld)
+
+; Nil, or (call . bound') where bound' is a permutation of bound and call is
+; a call of a function in zq-table whose formula, normalized, the normalized
+; formula (kind bound' tbody) is an instance of, with bound' matched in order.
+; The body is normalized again after the canonical renaming, so that its
+; conjuncts are sorted by the bound variables they mention.  Permutations
+; are tried only up to *zqr-max-permuted* bound variables.
+
+  (declare (xargs :mode :program))
+  (zqr-find-perms (if (<= (len bound) *zqr-max-permuted*)
+                      (zqr-permutations bound)
+                    (list bound))
+                  kind
+                  (zqr-normalize tbody)
+                  (zqr-norm-cands
+                   (zq-table-cands (table-alist 'zq-table wrld) nil wrld))))
 
 (mutual-recursion
  (defun zqr-replace (x alist)
@@ -702,7 +760,8 @@
                  (zs-table-cands (table-alist 'zfc-table wrld) wrld))
                 (list tag)
                 (list (acl2::sublis-var balist ts)
-                      (acl2::sublis-var balist (zqr-normalize tu)))
+                      (zqr-normalize
+                       (acl2::sublis-var balist (zqr-normalize tu))))
                 '(zq-b0) nil)))
     (and best (cons (nth 0 best) (nth 1 best)))))
 
@@ -799,10 +858,11 @@
               (list new (cons bound2 (nth 2 st)) nil (cons :const (nth 4 st))
                     (nth 5 st))
             (zqr-choose-state (cdr states) kind call ens wrld))
-        (let ((found (zqr-find kind bound2 new wrld)))
+        (let* ((fp (zqr-find kind bound2 new wrld))
+               (found (car fp)))
           (cond ((equal found call) :same)
                 ((and found (zqr-boolean-fn-p (car found) ens wrld))
-                 (list found (cons bound2 (nth 2 st)) (nth 3 st)
+                 (list found (cons (cdr fp) (nth 2 st)) (nth 3 st)
                        (nth 4 st) (nth 5 st)))
                 (t (zqr-choose-state (cdr states) kind call ens wrld))))))))
 
@@ -985,7 +1045,7 @@
                                                      :rcnst)
                                        :current-enabled-structure ens)))))
 
-(defun zqr-rewrite-body (tbody hyps ctx state)
+(defun zqr-rewrite-term (tbody hyps ctx state)
   (declare (xargs :mode :program :stobjs state))
   ; An error (for example, contradictory hypotheses, when the goal is about
   ; to be proved anyway) leaves the body as it is, without output.  In a
@@ -1019,6 +1079,23 @@
                       :rw-cache-state (zqr-rewrite-hint :rw-cache-state
                                                         state))))
     (value (zqr-normalize (if erp tbody (car val))))))
+
+(defun zqr-rewrite-body (tbody hyps ctx state)
+
+; Tbody rewritten.  For an implication, the conclusion is then rewritten again
+; assuming the hypothesis, for example to drop the conjuncts of the
+; conclusion that the hypothesis gives.
+
+  (declare (xargs :mode :program :stobjs state))
+  (er-let* ((new (zqr-rewrite-term tbody hyps ctx state)))
+    (case-match new
+      (('if h c ''t)
+       (er-let* ((c2 (zqr-rewrite-term c (append hyps (zqr-conjuncts h))
+                                       ctx state)))
+         (value (if (equal c2 c)
+                    new
+                  (zqr-normalize (list 'if h c2 acl2::*t*))))))
+      (& (value new)))))
 
 (defun zqr-hyp-p (prop hyps)
   (declare (xargs :mode :program))
