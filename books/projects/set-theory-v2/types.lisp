@@ -414,7 +414,7 @@
     `((defunz ,pred (x)
         (declare (xargs :guard t :verify-guards nil))
         ,body)
-      (with-output :off :all :on error
+      (with-output :off :all
         (make-event
          '(:or (verify-guards ,pred)
                (value-triple :guards-not-verified)))))))
