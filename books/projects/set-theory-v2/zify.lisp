@@ -355,7 +355,7 @@
                                              (list (cons x `(car ,var)))
                                              fn-call1))))
                         :hints ((quant-rewrite))))
-                    (in-theory (disable ,name))
+                    (in-theory (disable ,name (:e ,name)))
                     (make-event
                      (value (zify-instances ',name ',call ',tdom ',x
                                             ',fn-call ',fn-call1 ',tran
