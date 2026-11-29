@@ -59,6 +59,9 @@
 (defthmz subset-0
   (subset 0 x))
 
+(defthmz subset-reflexive
+  (subset x x))
+
 (defthmz in-subset
   (implies (and (subset x y) (in a x))
            (in a y))

@@ -35,12 +35,22 @@
   (implies (natp n)
            (subset (v n) (v (+ 1 n)))))
 
+(defthmz subset-v-1-
+  (implies (posp n)
+           (subset (v (+ -1 n)) (v n)))
+  :hints (("Goal" :use (:instance subset-v-1+ (n (+ -1 n))))))
+
+(defthmz subset-v-monotone
+  (implies (and (natp i) (natp j) (<= i j))
+           (subset (v i) (v j)))
+  :hints (("Goal" :induct (v j) :in-theory (disable (:definition v)))))
+
 (defthmz in-v-monotone
   (implies (and (in x (v i))
                 (natp i) (natp j) (<= i j))
            (in x (v j)))
-  :hints (("Goal" :induct (v j))
-          ("Subgoal *1/2" :use (:instance subset-v-1+ (n (1- j))))))
+  :hints (("Goal" :use (:instance in-subset (a x) (x (v i)) (y (v j)))
+           :in-theory (disable (:definition v)))))
 
 ;;; V_omega is closed under pair and union2, hence under the embedding of
 ;;; ACL2 objects: singleton, cons, n+1 and ztriple.
