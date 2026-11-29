@@ -1654,13 +1654,23 @@
                          w-alist
                          (sublis-var-to-terms bound2 tau)))
                  (ex (zqr-extra-uses extras w-alist w2-alist wrld)))
-            (mv `(:use (,(zqr-def info call)
-                        ,(zqr-def info2 new)
-                        ,(zqr-instance info call sig-w2)
-                        ,(zqr-instance info2 new tau-w)
-                        ,@(car ex))
-                  :in-theory ,theory)
-                (list* call new wcall wcall2 (cdr ex))))))))))
+            ; By cases on call: each case needs one -suff/-necc instance, of
+            ; new with call true for exists (of call for forall), and the
+            ; other with call false.  Both definitions are in both cases:
+            ; they are equalities, which do not split the goal, and they keep
+            ; call and new boolean once the goal is generalized.
+            (let* ((def-call (zqr-def info call))
+                   (def-new (zqr-def info2 new))
+                   (inst-call (zqr-instance info call sig-w2))
+                   (inst-new (zqr-instance info2 new tau-w))
+                   (existsp (eq (nth 1 info) 'exists))
+                   (pos (list* def-call def-new
+                               (if existsp inst-new inst-call) (car ex)))
+                   (neg (list* def-call def-new
+                               (if existsp inst-call inst-new) (car ex))))
+              (mv `(:directions (,call ,pos . ,neg)
+                    :in-theory ,theory)
+                  (list* call new wcall wcall2 (cdr ex)))))))))))
 
 ;;; The computed hint.
 ;;;
@@ -1731,6 +1741,19 @@
 
   (declare (xargs :mode :program :stobjs state))
   (cond
+   ((and (consp mode) (eq (car mode) :dir))
+    ; Mode is (:dir (call pos . neg) . gen): a case of a justification goal,
+    ; with call as a hypothesis (uses pos) or its negation (uses neg).
+    (let* ((dirs (cadr mode))
+           (call (car dirs))
+           (uses (cond ((member-equal `(not ,call) clause) (cadr dirs))
+                       ((member-equal call clause) (cddr dirs))
+                       (t (append (cadr dirs) (cddr dirs))))))
+      (value `(:computed-hint-replacement
+               ((zqr-computed '(:beta . ,(cddr mode)) ',laws pspv nil ',seen
+                              ',depth ',rounds clause
+                              stable-under-simplificationp world ctx state))
+               :use ,uses))))
    ((and (consp mode) (eq (car mode) :beta))
     (value `(:computed-hint-replacement
              ((zqr-computed '(:gen . ,(cdr mode)) ',laws pspv nil ',seen ',depth
@@ -1751,17 +1774,25 @@
                                                      :rewrite-constant)
                                        :current-enabled-structure)
                          world)
-      (value `(:computed-hint-replacement
-               ((zqr-computed '(:beta . ,gen) ',laws pspv nil
-                              ',(list* (nth 0 (zqr-find-pending (car clause)
-                                                                pending))
-                                       (nth 1 (zqr-find-pending (car clause)
-                                                                pending))
-                                       seen)
-                              ',(1- depth)
-                              *zqr-rounds* clause stable-under-simplificationp
-                              world ctx state))
-               ,@kw))))
+      (let ((seen2 (list* (nth 0 (zqr-find-pending (car clause) pending))
+                          (nth 1 (zqr-find-pending (car clause) pending))
+                          seen))
+            (dirs (cadr (assoc-keyword :directions kw))))
+        (value
+         (if dirs
+             ; Split on the call first; mode :dir gives each case its uses.
+             `(:computed-hint-replacement
+               ((zqr-computed '(:dir ,dirs . ,gen) ',laws pspv nil ',seen2
+                              ',(1- depth) *zqr-rounds* clause
+                              stable-under-simplificationp world ctx state))
+               :cases (,(car dirs))
+               :in-theory ,(cadr (assoc-keyword :in-theory kw)))
+           `(:computed-hint-replacement
+             ((zqr-computed '(:beta . ,gen) ',laws pspv nil ',seen2
+                            ',(1- depth)
+                            *zqr-rounds* clause stable-under-simplificationp
+                            world ctx state))
+             ,@kw))))))
    ((or (zp depth) (zp rounds)) (value nil))
    ((and (not stable) (not (eq mode :eager))) (value nil))
    (t
