@@ -442,11 +442,47 @@
                        `((,(if disable 'defund 'defun)
                           ,name ,args ,@dcls ,(car pr))))))))))
 
+(defun zq-remove-keyword (key opts)
+  (declare (xargs :mode :program))
+  (cond ((or (endp opts) (endp (cdr opts))) opts)
+        ((eq (car opts) key) (zq-remove-keyword key (cddr opts)))
+        (t (list* (car opts) (cadr opts)
+                  (zq-remove-keyword key (cddr opts))))))
+
 (defun defunz-fn (name args rest disable ctx state)
+
+; Option :simplify t, for a body that is not a quantifier at the top, adds
+; (defunz-simplify name) after the definition, with name enabled for it: a
+; rule name$simplified for membership in name, proved by quant-rewrite.
+
   (declare (xargs :mode :program :stobjs state))
   (mv-let (dcls body opts)
     (zq-split-defunz rest)
-    (defunz-events name args dcls body opts disable ctx state)))
+    (let* ((tail (and (keyword-value-listp opts)
+                      (assoc-keyword :simplify opts)))
+           (simplify (cadr tail))
+           (opts (if tail (zq-remove-keyword :simplify opts) opts)))
+      (cond
+       ((and simplify (quant-form-p body))
+        (er soft ctx
+            "~x0 is a quantifier, not a set, so :simplify does not apply to ~
+             it."
+            name))
+       ((and simplify
+             (not (getpropc 'defunz-simplify 'acl2::macro-args nil
+                            (w state))))
+        (er soft ctx
+            ":Simplify needs the book quant-rewrite, which is not included."))
+       (t
+        (er-let* ((evs (defunz-events name args dcls body opts disable ctx
+                         state)))
+          (value (if simplify
+                     (append evs
+                             `((encapsulate
+                                 ()
+                                 (local (in-theory (enable ,name)))
+                                 (defunz-simplify ,name))))
+                   evs))))))))
 
 (defmacro defunz (name args &rest rest)
 

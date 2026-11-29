@@ -4,7 +4,7 @@
 ;
 ; A quantifier or set-builder is an opaque call (zq$k a1 ... an), (zs$k ...)
 ; or (zi$k ...), so ACL2 cannot rewrite what it binds over.  The computed
-; hints (quant-rewrite) and (quant-rewrite-laws) do it, by congruence:
+; hint (quant-rewrite) does it, by congruence:
 ;
 ;   for all x, B(x) <-> B'(x)   implies   (Q x B(x)) <-> (Q x B'(x)),
 ;   and {x in s : u(x)} = {x in s' : u'(x)}  when  x in s & u(x) <-> x in s'
@@ -19,7 +19,7 @@
 ;     the clause that do not contain C, preserving iff.  The calls of
 ;     quantifiers and set-builders in the result, whose arguments may mention
 ;     the bound variables, are planned in the same way (recursively) and
-;     replaced, and the body is rewritten again.  With quant-rewrite-laws, the
+;     replaced, and the body is rewritten again.  With the laws (the default), the
 ;     one-point rule and pair splitting (see "Quantifier laws") are then
 ;     applied, and so on a few times.  The result is looked up (in a normal
 ;     form, see zqr-normalize) in zq-table by the matching of
@@ -1731,15 +1731,28 @@
                :no-op t))
             (t nil)))))))))
 
-(defmacro quant-rewrite ()
-  `(zqr-computed :main nil nil nil *zqr-depth* *zqr-rounds* clause
-                 stable-under-simplificationp world ctx state))
-
 (defconst *zqr-laws* '(:one-point :pair-split :merge))
 
-(defmacro quant-rewrite-laws ()
-  `(zqr-computed :main *zqr-laws* nil nil *zqr-depth* *zqr-rounds* clause
-                 stable-under-simplificationp world ctx state))
+(defmacro quant-rewrite (&key (laws 't))
+
+; (quant-rewrite) in a list of hints rewrites inside quantifiers and
+; set-builders, with the laws; (quant-rewrite :laws nil) rewrites pointwise
+; only.
+
+  `(zqr-computed :main ,(if laws '*zqr-laws* nil) nil nil *zqr-depth*
+                 *zqr-rounds* clause stable-under-simplificationp world ctx
+                 state))
+
+;;; (enable-quant-rewrite) makes (quant-rewrite) a default hint, for every
+;;; later theorem; (disable-quant-rewrite) undoes it.  They are events: use
+;;; (local (enable-quant-rewrite)) in a book so that books including it are
+;;; not affected.
+
+(defmacro enable-quant-rewrite ()
+  '(add-default-hints '((quant-rewrite))))
+
+(defmacro disable-quant-rewrite ()
+  '(remove-default-hints '((quant-rewrite))))
 
 ;;; When no function matches.  A hint cannot define functions, so:
 ;;;
@@ -1830,7 +1843,7 @@
 ;;; name$comprehension, or the definition of name), with its quantifiers and
 ;;; set-builders planned with the laws.  (A rule for a function that is not a
 ;;; set-builder is used only where its definition is not opened, for example
-;;; when it is disabled.)  The rule is proved with (quant-rewrite-laws), so
+;;; when it is disabled.)  The rule is proved with (quant-rewrite), so
 ;;; nothing more is trusted.  For dom, m is (exists y (in (cons x y) r)): the
 ;;; theorem in-dom of base.lisp, for free.
 ;;;
@@ -1915,7 +1928,7 @@
            `(defthmz ,rule-name
               (equal (in ,x (,name ,@(acl2::formals name wrld)))
                      ,(zqr-untranslate m wrld))
-              :hints ((quant-rewrite-laws))))))))))
+              :hints ((quant-rewrite))))))))))
 
 (defmacro defunz-simplify (name &key rule-name)
   `(make-event (zqr-simplify-set-event ',name ',rule-name t state)))

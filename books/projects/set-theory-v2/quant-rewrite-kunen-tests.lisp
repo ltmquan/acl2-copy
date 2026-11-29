@@ -9,7 +9,7 @@
 ;
 ;   no hints:            in-pred, pred-subset, in-restrict, relationp-restrict,
 ;                        leastp-in                                     (0.00)
-;   (quant-rewrite-laws): in-dom-restrict (0.11), in-ran-restrict (0.05),
+;   (quant-rewrite): in-dom-restrict (0.11), in-ran-restrict (0.05),
 ;                        dom-inverse (0.11)
 ;   coi's hints only (instantiating foralls of the hypotheses; the laws do
 ;   not help):           funp-restrict (0.2), transitive-on-subset (0.8),
@@ -66,17 +66,17 @@
 (defthmz in-dom-restrict
   (equal (in x (dom (restrict f c)))
          (and (in x c) (in x (dom f))))
-  :hints ((quant-rewrite-laws)))
+  :hints ((quant-rewrite)))
 
 (defthmz in-ran-restrict
   (equal (in y (ran-restrict f c))
          (exists x (and (in x c) (in (cons x y) f))))
-  :hints ((quant-rewrite-laws)))
+  :hints ((quant-rewrite)))
 
 (defthmz dom-inverse
   (equal (in x (dom (inverse r)))
          (in x (ran r)))
-  :hints ((quant-rewrite-laws)))
+  :hints ((quant-rewrite)))
 
 ;;; Coi's hints: these need foralls of the hypotheses instantiated (with the
 ;;; Skolem witness of the conclusion), which is not rewriting.
@@ -141,7 +141,7 @@
  (defthmz injectivep-restrict
    (implies (injectivep f)
             (injectivep (restrict f c)))
-   :hints ((quant-rewrite-laws) (quant::skosimp) (quant::inst?))))
+   :hints ((quant-rewrite) (quant::skosimp) (quant::inst?))))
 
 ;;; Not proved.
 
@@ -161,7 +161,7 @@
 (acl2::must-fail
  (defthmz isomorphic-reflexive
    (isomorphic a r a r)
-   :hints ((witness (id-on a)) (quant-rewrite-laws)
+   :hints ((witness (id-on a)) (quant-rewrite)
            (quant::skosimp) (quant::inst?))))
 
 ; Also about apply (of f and of (inverse f)): the checkpoint has the Skolem
@@ -172,4 +172,4 @@
    (implies (and (bijective f a b)
                  (order-preserving f a r s))
             (order-preserving (inverse f) b s r))
-   :hints ((quant-rewrite-laws) (quant::skosimp) (quant::inst?))))
+   :hints ((quant-rewrite) (quant::skosimp) (quant::inst?))))
