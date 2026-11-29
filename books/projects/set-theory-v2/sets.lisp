@@ -16,6 +16,22 @@
 
 (in-theory (disable union2))
 
+(defthmz in-singleton
+  (equal (in a (singleton x))
+         (equal a x))
+  :hints (("Goal" :in-theory (enable singleton))))
+
+(defthmz singleton-not-0
+  (not (equal (singleton x) 0))
+  :hints (("Goal" :in-theory (enable singleton))))
+
+(defthmz in-insert
+  (equal (in a (insert x s))
+         (or (equal a x) (in a s)))
+  :hints (("Goal" :in-theory (enable insert))))
+
+(in-theory (disable singleton (:e singleton) insert (:e insert) (:e union2)))
+
 (defunz inter (s)
   (zsub x (union s) (forall y (implies (in y s) (in x y))))
   :gen-in t)
