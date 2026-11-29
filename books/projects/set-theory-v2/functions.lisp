@@ -2,8 +2,6 @@
 
 (in-package "ZF")
 
-; Functions: funp, apply, maps, injective and bijective functions.
-
 (include-book "relations")
 
 (defunz funp (f)
@@ -29,7 +27,8 @@
 (defthmz apply-rewrite
   (implies (in (cons x y) f)
            (in (cons x (apply f x)) f))
-  :hints (("Goal" :use apply-choice)
+  :hints (("Goal" :use apply-choice
+                  :in-theory (enable dom$in))
           (witness y)))
 
 (in-theory (disable apply))
@@ -40,7 +39,7 @@
                   (and (consp p)
                        (in (car p) (dom f))
                        (equal (cdr p) (apply f (car p))))))
-  :hints (("Goal" :in-theory (enable in-dom))
+  :hints (("Goal" :in-theory (enable dom$in))
           (witness (:tuple (car p)
                            (cdr p)
                            (apply f (car p)))
