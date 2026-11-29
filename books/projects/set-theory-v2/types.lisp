@@ -39,7 +39,8 @@
 ;   :is-set t   it is an error if no carrier is given or derived
 ;   :hints h    hints for the proof of name$carrier-in (with :set) or of
 ;               name$bound (with :bound)
-;   :proper-class t  prove that the type is not a set:
+;   :proper-class t  prove that the type is not a set (its status is
+;               :proper-class only when there are no :proper-class-hyps):
 ;                 name$not-carrier: hs => (not (forall x (equal (in x s) (name x ...))))
 ;                 name$proper-class: hs => (not (exists s (forall x ...)))
 ;               the second follows from the first; for the first give
@@ -49,13 +50,16 @@
 ;
 ; Typed definitions:
 ;
-; (defunt name ((v1 T1) ... (vn Tn)) [dcl ...] body
-;   [:ret T] [:ret-hints h] [:guard-types t] defunz-option ...)
+; (definez name ((v1 T1) ... (vn Tn)) [dcl ...] body
+;   [:ret T] [:ret-hints h] [:guard-types t] [:params (vi ...)]
+;   defunz-option ...)
 ;
 ; defines name with defunz and records the signature in zsig-table.  With :ret
 ; it proves the contract name$ret: (implies (and (T1 v1) ...) (T (name v1 ...))).
 ; The types of later arguments may mention earlier arguments (dependent
-; types).  With :guard-types t the input types are also the guard (only for
+; types), and any type may mention the :params, the formals that are held
+; fixed when the domain of name is computed (as zify's params, which follow
+; the argument x in (fn x params)).  With :guard-types t the input types are also the guard (only for
 ; executable type predicates: a predicate with a quantifier is a defun-sk,
 ; whose guards are not verified, so it cannot be used in a guard).
 ;
@@ -77,13 +81,13 @@
 ;   :status   :set, :class (not known to be a set) or :proper-class
 ;   :parent   for :sub and :and, the type spec of the supertype
 ;   :thm      name$carrier-in, or for a proper class name$proper-class
-
-(table ztype-table nil nil)
+;   :props    the props of the carrier (see with-props-of)
 
 ; zsig-table: fn -> alist with keys :formals, :types (one spec per formal),
 ; :ret (a spec or nil).
-
-(table zsig-table nil nil)
+;
+; Both tables have guards (see "Table guards" below) that check each entry
+; against the events that justify it, so that zdomain can trust them.
 
 (defun ztype-entry (name wrld)
   (declare (xargs :mode :program))
@@ -418,13 +422,15 @@
                                (:carrier . ,(and kind carrier))
                                (:hyps . ,hyps)
                                (:status . ,(cond (kind :set)
-                                                 (pc :proper-class)
+                                                 ((and pc (null pc-hyps))
+                                                  :proper-class)
                                                  (t :class)))
                                (:parent . ,parent)
                                (:thm . ,(cond
                                          (kind thm)
-                                         (pc (ztype-name name
-                                                         "$PROPER-CLASS"))
+                                         ((and pc (null pc-hyps))
+                                          (ztype-name name
+                                                      "$PROPER-CLASS"))
                                          (t nil)))))
                        :table)
                       (value-triple ',name))))))))))))))))
@@ -435,7 +441,7 @@
       (value (cons 'progn evs)))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;;; Defunt: typed definitions
+;;; Definez: typed definitions
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (defun typed-formals-check (tfs seen wrld)
@@ -455,7 +461,7 @@
               m
             (mv-let (erp targs)
               (acl2::translate-cmp (cons 'list (spec-args (cadr tf)))
-                                   t t t 'defunt wrld
+                                   t t t 'definez wrld
                                    (acl2::default-state-vars nil))
               (cond
                (erp (msg "The type arguments of ~x0 do not translate." tf))
@@ -470,35 +476,39 @@
                (t (typed-formals-check (cdr tfs) (cons (car tf) seen)
                                        wrld))))))))))
 
-(defun defunt-split-opts (opts)
+(defun definez-split-opts (opts)
 
-; (mv ret ret-hints guard-types other-opts)
+; (mv ret ret-hints guard-types params other-opts)
 
   (declare (xargs :mode :program))
   (mv (cadr (assoc-keyword :ret opts))
       (cadr (assoc-keyword :ret-hints opts))
       (cadr (assoc-keyword :guard-types opts))
-      (zq-remove-keywords '(:ret :ret-hints :guard-types) opts)))
+      (cadr (assoc-keyword :params opts))
+      (zq-remove-keywords '(:ret :ret-hints :guard-types :params) opts)))
 
-(defun defunt-fn (name tformals rest ctx state)
+(defun definez-fn (name tformals rest ctx state)
   (declare (xargs :mode :program :stobjs state))
   (let ((wrld (w state)))
     (cond
      ((not (true-listp tformals))
-      (er soft ctx "The formals of defunt must be a list of (var type)."))
-     ((typed-formals-check tformals nil wrld)
-      (er soft ctx "~@0" (typed-formals-check tformals nil wrld)))
+      (er soft ctx "The formals of definez must be a list of (var type)."))
      (t
       (mv-let (dcls body opts)
         (zq-split-defunz rest)
         (if (not (keyword-value-listp opts))
             (er soft ctx "After the body, only keyword options: ~x0." opts)
-          (mv-let (ret ret-hints guard-types opts)
-            (defunt-split-opts opts)
+          (mv-let (ret ret-hints guard-types params opts)
+            (definez-split-opts opts)
             (let* ((vars (strip-cars tformals))
                    (specs (strip-cadrs tformals))
                    (hyps (spec-calls tformals :all))
-                   (m (and ret (spec-check ret wrld))))
+                   (m (or (and (not (and (symbol-listp params)
+                                         (subsetp-eq params vars)))
+                               (msg "The :params ~x0 must be formals of ~x1."
+                                    params name))
+                          (typed-formals-check tformals params wrld)
+                          (and ret (spec-check ret wrld)))))
               (cond
                (m (er soft ctx "~@0" m))
                (t
@@ -512,18 +522,19 @@
                              `((declare (ignorable ,@vars))))
                       ,@dcls ,body ,@opts))
                   (and ret
-                       `((defthmz ,(packn-pos (list name '$ret) name)
+                       `((defthmz ,(ztype-name name "$RET")
                            ,(conj-hyps hyps (spec-call ret (cons name vars)))
                            ,@(and ret-hints `(:hints ,ret-hints)))))
                   `((table zsig-table ',name
                            '((:formals . ,vars)
                              (:types . ,specs)
+                             (:params . ,params)
                              (:ret . ,ret)))
                     (value-triple ',name))))))))))))))
 
-(defmacro defunt (name tformals &rest rest)
+(defmacro definez (name tformals &rest rest)
   `(make-event
-    (er-let* ((evs (defunt-fn ',name ',tformals ',rest 'defunt state)))
+    (er-let* ((evs (definez-fn ',name ',tformals ',rest 'definez state)))
       (value (cons 'progn evs)))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -545,7 +556,15 @@
 ;          the earlier arguments
 ;   :props the props of the carriers of the argument types (cartesian and
 ;          the dependent sum add their own, which defthmz finds from :dom)
+;   :params the formals held fixed (zdomain+), nil for zdomain
 ;   :graph a suggested body for the graph, (zimg var dom (cons var (fn . args)))
+;   :zify  for one domain argument that is the first formal (the others being
+;          the params), the call (zify fn$graph fn :dom dom) of the zify being
+;          built for :gen-set, whose graph is (zimg x dom (cons x (fn x
+;          params))); nil otherwise
+;
+; (zdomain+ fn params wrld) is the same with the formals params held fixed:
+; the domain is over the other formals, and its carriers may mention params.
 ;
 ; If an argument's type is not known to be a set, msg says so (and whether it
 ; is proved to be a proper class).
@@ -633,52 +652,263 @@
     (union-eq (ztype-get :props (spec-name (car specs)) wrld)
               (specs-props (cdr specs) wrld))))
 
-(defun zdomain (fn wrld)
+(defun zdomain-args (vars params v unary)
+
+; The arguments of fn, as terms over v: a parameter is itself; the domain
+; arguments are v (unary) or (car v), (car (cdr v)), ... in order.
+
+  (declare (xargs :mode :program))
+  (cond ((endp vars) nil)
+        ((member-eq (car vars) params)
+         (cons (car vars) (zdomain-args (cdr vars) params v unary)))
+        (unary (cons v (zdomain-args (cdr vars) params v unary)))
+        (t (cons `(car ,v)
+                 (zdomain-args (cdr vars) params `(cdr ,v) unary)))))
+
+(defun remove-tformals (tformals params)
+  (declare (xargs :mode :program))
+  (cond ((endp tformals) nil)
+        ((member-eq (car (car tformals)) params)
+         (remove-tformals (cdr tformals) params))
+        (t (cons (car tformals) (remove-tformals (cdr tformals) params)))))
+
+(defun zdomain+ (fn params wrld)
+
+; Params is a list of formals of fn held fixed, in addition to the :params of
+; its signature: the domain is over the other formals, and may mention params
+; (as zify's params).  See zdomain.
+
   (declare (xargs :mode :program))
   (let ((sig (cdr (assoc-eq fn (table-alist 'zsig-table wrld)))))
     (if (null sig)
-        (mv (msg "~x0 has no signature: define it with defunt, giving the ~
+        (mv (msg "~x0 has no signature: define it with definez, giving the ~
                   type of each argument."
                  fn)
             nil)
       (let* ((vars (cdr (assoc-eq :formals sig)))
              (specs (cdr (assoc-eq :types sig)))
+             (params (union-eq (cdr (assoc-eq :params sig))
+                               (and (symbol-listp params) params)))
              (tformals (pairlis$ vars (pairlis$ specs nil)))
-             (v (zdomain-var vars)))
-        (if (and (consp vars) (null (cdr vars)))
-            (mv-let (status carrier hyps)
-              (spec-carrier (car specs) wrld)
-              (if (eq status :set)
-                  (mv nil `((:dom . ,carrier)
-                            (:var . ,v)
-                            (:args ,v)
-                            (:hyps . ,hyps)
-                            (:props . ,(specs-props specs wrld))
-                            (:graph . (zimg ,v ,carrier (cons ,v (,fn ,v))))))
-                (mv-let (m d h)
-                  (zdomain-tail tformals nil wrld)
-                  (declare (ignore d h))
-                  (mv m nil))))
+             (dtformals (remove-tformals tformals params))
+             (dvars (strip-cars dtformals))
+             (v (zdomain-var vars))
+             (unary (and (consp dvars) (null (cdr dvars)))))
+        (cond
+         ((not (and (symbol-listp params) (subsetp-eq params vars)))
+          (mv (msg "The parameters ~x0 must be formals of ~x1, which are ~x2."
+                   params fn vars)
+              nil))
+         ((typed-formals-check dtformals params wrld)
+          (mv (msg "With parameters ~x0: ~@1" params
+                   (typed-formals-check dtformals params wrld))
+              nil))
+         (t
           (mv-let (m dom hyps)
-            (zdomain-tail tformals nil wrld)
+            (zdomain-tail dtformals nil wrld)
             (if m
                 (mv m nil)
-              (let ((args (nth-arg-terms v (len vars))))
+              (let* ((dom (if unary
+                              ; (cartesian S (singleton nil)) -> S
+                              (cadr dom)
+                            dom))
+                     (args (zdomain-args vars params v unary))
+                     (zify-ok (and unary (eq (car vars) (car dvars)))))
                 (mv nil
                     `((:dom . ,dom)
                       (:var . ,v)
                       (:args . ,args)
-                      (:hyps . ,(zdomain-hyps hyps vars tformals))
-                      (:props . ,(specs-props specs wrld))
-                      (:graph . (zimg ,v ,dom (cons ,v (,fn ,@args))))))))))))))
+                      (:params . ,params)
+                      (:hyps . ,(zdomain-hyps hyps dvars dtformals))
+                      (:props . ,(specs-props (strip-cadrs dtformals) wrld))
+                      (:graph . (zimg ,v ,dom (cons ,v (,fn ,@args))))
+                      (:zify . ,(and zify-ok
+                                     `(zify ,(ztype-name fn "$GRAPH") ,fn
+                                            :dom ,dom))))))))))))))
 
-(defmacro show-zdomain (fn)
+(defun zdomain (fn wrld)
+
+; The domain over all the formals of fn.
+
+  (declare (xargs :mode :program))
+  (zdomain+ fn nil wrld))
+
+(defmacro show-zdomain (fn &key params)
   `(make-event
     (mv-let (m info)
-      (zdomain ',fn (w state))
+      (zdomain+ ',fn ',params (w state))
       (if m
           (er soft 'show-zdomain "~@0" m)
         (value `(value-triple ',info))))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;; Table guards
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+; As zfc-table (base.lisp) and zq-table (quantifiers.lisp) do, each table
+; checks its entries against the events that justify them, so an entry cannot
+; claim more than has been proved.  A theorem is compared with its expected
+; formula up to props: the hypotheses of a stored formula, less the props
+; (calls (p) or (force (p)) of keys p of zfc-table, which hold in ZF), must be
+; the expected hypotheses, and its conclusion must be the expected one.
+
+(defun conjuncts (term)
+  (declare (xargs :mode :program))
+  (case-match term
+    (('if a b ''nil) (append (conjuncts a) (conjuncts b)))
+    (& (list term))))
+
+(defun prop-call-p (h alist)
+  (declare (xargs :mode :program))
+  (case-match h
+    (('force (p)) (and (symbolp p) (assoc-eq p alist) t))
+    ((p) (and (symbolp p) (assoc-eq p alist) t))
+    (& nil)))
+
+(defun remove-prop-calls (hs alist)
+  (declare (xargs :mode :program))
+  (cond ((endp hs) nil)
+        ((prop-call-p (car hs) alist) (remove-prop-calls (cdr hs) alist))
+        (t (cons (car hs) (remove-prop-calls (cdr hs) alist)))))
+
+(defun thm-matches (thm hyps concl wrld)
+
+; Thm is a theorem whose formula is (implies (and . hyps) concl) up to props;
+; hyps and concl are translated.
+
+  (declare (xargs :mode :program))
+  (let ((f (and (symbolp thm) (getpropc thm 'acl2::theorem nil wrld)))
+        (alist (table-alist 'zfc-table wrld)))
+    (and f
+         (mv-let (hs c)
+           (case-match f
+             (('implies h c) (mv (remove-prop-calls (conjuncts h) alist) c))
+             (& (mv nil f)))
+           (and (equal c concl)
+                (subsetp-equal hs hyps)
+                (subsetp-equal hyps hs))))))
+
+(defun trans-or-fail (x wrld)
+
+; The translation of x, or :fail.
+
+  (declare (xargs :mode :program))
+  (mv-let (erp val)
+    (acl2::translate-cmp x t t t 'ztype wrld (acl2::default-state-vars nil))
+    (if erp :fail val)))
+
+(defun trans-list-or-fail (xs wrld)
+  (declare (xargs :mode :program))
+  (if (endp xs)
+      nil
+    (let ((a (trans-or-fail (car xs) wrld))
+          (r (trans-list-or-fail (cdr xs) wrld)))
+      (if (or (eq a :fail) (eq r :fail)) :fail (cons a r)))))
+
+(defun is-set-call (name formals wrld)
+
+; The call of the zq function for (exists s (forall x (equal (in x s) (name
+; x . params)))), found in zq-table as quantifiers.lisp finds it (by the
+; canonical key of each quantifier), or nil if there is none.
+
+  (declare (xargs :mode :program))
+  (let* ((x (car formals))
+         (params (cdr formals))
+         (s (fresh-var 's formals))
+         (fbody `(equal (in ,x ,s) (,name ,@formals)))
+         (fval (cdr (assoc-equal (zq-key 'forall (list x) (cons s params) fbody)
+                                 (table-alist 'zq-table wrld)))))
+    (and fval
+         (let* ((ebody (list* (car fval) s params))
+                (eval (cdr (assoc-equal (zq-key 'exists (list s) params ebody)
+                                        (table-alist 'zq-table wrld)))))
+           (and eval (cons (car eval) params))))))
+
+(defun ztype-table-guard (key val wrld)
+  (declare (xargs :mode :program))
+  (and
+   (symbolp key)
+   (alistp val)
+   (equal (strip-cars val)
+          '(:formals :carrier :hyps :status :parent :thm :props))
+   (let* ((fmls (cdr (assoc-eq :formals val)))
+          (carrier (cdr (assoc-eq :carrier val)))
+          (hyps (cdr (assoc-eq :hyps val)))
+          (status (cdr (assoc-eq :status val)))
+          (parent (cdr (assoc-eq :parent val)))
+          (thm (cdr (assoc-eq :thm val)))
+          (props (cdr (assoc-eq :props val))))
+     (and
+      (symbol-listp fmls)
+      (consp fmls)
+      (no-duplicatesp-eq fmls)
+      (function-symbolp key wrld)
+      (equal (len (formals key wrld)) (len fmls))
+      (pseudo-term-listp hyps)
+      (subsetp-eq (acl2::all-vars1-lst hyps nil) (cdr fmls))
+      (case status
+        (:set
+         (and (eq carrier (ztype-name key "$CARRIER"))
+              (function-symbolp carrier wrld)
+              (equal (len (formals carrier wrld)) (len (cdr fmls)))
+              (eq thm (ztype-name key "$CARRIER-IN"))
+              (thm-matches thm hyps
+                           `(equal (in ,(car fmls) (,carrier ,@(cdr fmls)))
+                                   (,key ,@fmls))
+                           wrld)
+              (equal props (zq-theorem-props (cons carrier (cdr fmls))
+                                             wrld))))
+        (:proper-class
+         (and (null carrier) (null hyps) (null props)
+              (eq thm (ztype-name key "$PROPER-CLASS"))
+              (let ((e (is-set-call key fmls wrld)))
+                (and e (thm-matches thm nil `(not ,e) wrld)))))
+        (:class
+         (and (null carrier) (null hyps) (null props) (null thm)))
+        (otherwise nil))
+      (or (null parent)
+          (and (null (spec-check parent wrld))
+               (let ((pc (trans-or-fail (spec-call parent (car fmls)) wrld)))
+                 (and (not (eq pc :fail))
+                      (thm-matches (ztype-name key "$PARENT")
+                                   (list (cons key fmls)) pc wrld)))))))))
+
+(defun zsig-table-guard (key val wrld)
+  (declare (xargs :mode :program))
+  (and
+   (symbolp key)
+   (alistp val)
+   (equal (strip-cars val) '(:formals :types :params :ret))
+   (let* ((vars (cdr (assoc-eq :formals val)))
+          (types (cdr (assoc-eq :types val)))
+          (params (cdr (assoc-eq :params val)))
+          (ret (cdr (assoc-eq :ret val)))
+          (tformals (and (true-listp types)
+                         (pairlis$ vars (pairlis$ types nil)))))
+     (and
+      (function-symbolp key wrld)
+      (equal (formals key wrld) vars)
+      (true-listp types)
+      (equal (len types) (len vars))
+      (symbol-listp params)
+      (subsetp-eq params vars)
+      (null (typed-formals-check tformals params wrld))
+      (or (null ret)
+          (and (null (spec-check ret wrld))
+               (let ((hyps (trans-list-or-fail (spec-calls tformals :all)
+                                               wrld))
+                     (concl (trans-or-fail (spec-call ret (cons key vars))
+                                           wrld)))
+                 (and (not (eq hyps :fail))
+                      (not (eq concl :fail))
+                      (thm-matches (ztype-name key "$RET") hyps concl
+                                   wrld)))))))))
+
+(table ztype-table nil nil
+       :guard (acl2::strict-table-guard (ztype-table-guard key val world)))
+
+(table zsig-table nil nil
+       :guard (acl2::strict-table-guard (zsig-table-guard key val world)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Basic types

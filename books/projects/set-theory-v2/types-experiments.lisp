@@ -2,7 +2,7 @@
 
 (in-package "ZF")
 
-; Experiments with types.lisp: deftypez, defunt and zdomain.
+; Experiments with types.lisp: deftypez, definez and zdomain.
 
 (include-book "types")
 (include-book "std/testing/must-fail" :dir :system)
@@ -135,56 +135,56 @@
 ;;; Typed functions
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(defunt nat-inc ((n natp))
+(definez nat-inc ((n natp))
   (+ 1 n)
   :ret natp)
 
-(defunt bool-not ((b bool))
+(definez bool-not ((b bool))
   (not b)
   :ret bool
   :ret-hints (("Goal" :in-theory (enable bool))))
 
-(defunt swap ((p nat-pair))
+(definez swap ((p nat-pair))
   (cons (cdr p) (car p))
   :ret nat-pair
   :ret-hints (("Goal" :in-theory (enable nat-pair))))
 
-(defunt nat-plus ((m natp) (n natp))
+(definez nat-plus ((m natp) (n natp))
   (+ m n)
   :ret natp)
 
 ; Dependent: the type of x mentions the earlier argument a.
-(defunt pick ((a (subset-of (omega))) (x (elem a)))
+(definez pick ((a (subset-of (omega))) (x (elem a)))
   x
   :ret natp
   :ret-hints (("Goal" :in-theory (enable subset-of elem))
               (witness x)))
 
 ; Proper class domain.
-(defunt app ((f all) (x all))
+(definez app ((f all) (x all))
   (apply f x))
 
 ; Class domain, not known to be a proper class.
-(defunt ord-succ ((a ordinalp))
+(definez ord-succ ((a ordinalp))
   (insert a a))
 
 ; A domain that is a set only under a hypothesis that fails: s may be 0.
-(defunt meet-elt ((s (subset-of (powerset (omega)))) (x (in-all s)))
+(definez meet-elt ((s (subset-of (powerset (omega)))) (x (in-all s)))
   x)
 
 ; Guards from types: fine for executable predicates, not for quantified ones.
-(defunt nat-inc-g ((n natp))
+(definez nat-inc-g ((n natp))
   (+ 1 n)
   :guard-types t)
 
 (acl2::must-fail
- (defunt sub-id-g ((x (subset-of (omega))))
+ (definez sub-id-g ((x (subset-of (omega))))
    x
    :guard-types t))
 
 ; A type may mention only earlier arguments.
 (acl2::must-fail
- (defunt bad-order ((x (elem a)) (a all))
+ (definez bad-order ((x (elem a)) (a all))
    x))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -251,3 +251,87 @@
 (defgraph pick$dom pick :key :dom)
 
 (defgraph pick$graph pick :gen-in nil)
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;; Parameters, for zify
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+; Zify's graph is (zimg x dom (cons x (fn x params))): x comes first, and dom
+; may mention the params, so x's type mentions a later formal.  :params allows
+; that; the domain is then over x alone.
+
+(definez elem-succ ((x (elem a)) (a (subset-of (omega))))
+  (+ 1 x)
+  :params (a))
+
+(acl2::assert! (equal (zdomain-dom 'elem-succ (w state)) '(elem$carrier a)))
+
+(show-zdomain elem-succ)
+
+; Holding a formal fixed by hand: the domain of nat-plus over n, for fixed m.
+(show-zdomain nat-plus :params (m))
+
+; Without :params the type of x may not mention a.
+(acl2::must-fail
+ (definez elem-succ2 ((x (elem a)) (a (subset-of (omega))))
+   (+ 1 x)))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;; The table guards reject unjustified entries
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+; No carrier function.
+(acl2::must-fail
+ (table ztype-table 'ordinalp
+        '((:formals x) (:carrier . ordinalp$carrier) (:hyps) (:status . :set)
+          (:parent) (:thm . ordinalp$carrier-in) (:props))))
+
+; A carrier and a theorem with the right names, but the wrong formula.
+(defunz nat-listp$carrier () 0)
+
+(defthmz nat-listp$carrier-in
+  (implies (equal x 0)
+           (equal (in x (nat-listp$carrier)) nil)))
+
+(acl2::must-fail
+ (table ztype-table 'nat-listp
+        '((:formals x) (:carrier . nat-listp$carrier) (:hyps) (:status . :set)
+          (:parent) (:thm . nat-listp$carrier-in) (:props))))
+
+; Proper class without a proof.
+(acl2::must-fail
+ (table ztype-table 'ordinalp
+        '((:formals x) (:carrier) (:hyps) (:status . :proper-class)
+          (:parent) (:thm . ordinalp$proper-class) (:props))))
+
+; Proper class with another type's proof.
+(acl2::must-fail
+ (table ztype-table 'ordinalp
+        '((:formals x) (:carrier) (:hyps) (:status . :proper-class)
+          (:parent) (:thm . all$proper-class) (:props))))
+
+; A set type with its hypotheses dropped.
+(acl2::must-fail
+ (table ztype-table 'in-all
+        '((:formals x s) (:carrier . in-all$carrier) (:hyps) (:status . :set)
+          (:parent) (:thm . in-all$carrier-in) (:props inter$set$prop zfc))))
+
+; Weakening an entry is fine: in-all as a class.
+(table ztype-table 'in-all
+       '((:formals x s) (:carrier) (:hyps) (:status . :class)
+         (:parent) (:thm) (:props)))
+
+; A signature with a return type that was not proved.
+(acl2::must-fail
+ (table zsig-table 'app
+        '((:formals f x) (:types all all) (:params) (:ret . natp))))
+
+; A signature with other argument types than the contract's.
+(acl2::must-fail
+ (table zsig-table 'nat-inc
+        '((:formals n) (:types bool) (:params) (:ret . natp))))
+
+; Wrong formals.
+(acl2::must-fail
+ (table zsig-table 'nat-inc
+        '((:formals m) (:types natp) (:params) (:ret . natp))))
