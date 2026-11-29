@@ -18,7 +18,7 @@
 
 (defunz inter (s)
   (zsub x (union s) (forall y (implies (in y s) (in x y))))
-  :simplify t)
+  :gen-in t)
 
 (defthmz in-inter
   (equal (in x (inter s))
@@ -30,12 +30,12 @@
 
 (defunz inter2 (x y)
   (inter (pair x y))
-  :simplify t)
+  :gen-in t)
 
 (in-theory (disable inter2))
 
 (defunz diff (x y)
   (zsub z x (not (in z y)))
-  :simplify t)
+  :gen-in t)
 
 (in-theory (disable diff))

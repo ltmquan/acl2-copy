@@ -1832,7 +1832,7 @@
 (defmacro with-quant-functions (event &key (rounds '3))
   `(make-event (zqr-prepass ',event ,rounds state)))
 
-;;; Definition-time simplification.  (defunz-simplify name), after name is
+;;; Definition-time simplification.  (gen-in name), after name is
 ;;; defined (as a zsub or zimg, or any function of sets, with defunz),
 ;;; proves the simplified membership rule
 ;;;
@@ -1914,7 +1914,7 @@
 
 (defun zqr-simplify-set-event (name rule-name retry state)
   (declare (xargs :mode :program :stobjs state))
-  (let ((ctx 'defunz-simplify))
+  (let ((ctx 'gen-in))
     (er-let* ((p (zqr-membership-plan name ctx state)))
       (let ((x (nth 0 p))
             (m (nth 1 p))
@@ -1953,5 +1953,5 @@
                      ,(zqr-untranslate m wrld))
               :hints ((quant-rewrite)))))))))))
 
-(defmacro defunz-simplify (name &key rule-name)
+(defmacro gen-in (name &key rule-name)
   `(make-event (zqr-simplify-set-event ',name ',rule-name t state)))

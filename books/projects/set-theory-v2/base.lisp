@@ -499,28 +499,28 @@
 
 (defun defunz-fn (name args rest disable ctx state)
 
-; Option :simplify t, for a body that is not a quantifier at the top, adds
-; (defunz-simplify name) after the definition, with name enabled for it: a
+; Option :gen-in t, for a body that is not a quantifier at the top, adds
+; (gen-in name) after the definition, with name enabled for it: a
 ; rule name$in for membership in name, proved by quant-rewrite.
 
   (declare (xargs :mode :program :stobjs state))
   (mv-let (dcls body opts)
     (zq-split-defunz rest)
     (let* ((tail (and (keyword-value-listp opts)
-                      (assoc-keyword :simplify opts)))
+                      (assoc-keyword :gen-in opts)))
            (simplify (cadr tail))
-           (opts (if tail (zq-remove-keyword :simplify opts) opts)))
+           (opts (if tail (zq-remove-keyword :gen-in opts) opts)))
       (cond
        ((and simplify (quant-form-p body))
         (er soft ctx
-            "~x0 is a quantifier, not a set, so :simplify does not apply to ~
+            "~x0 is a quantifier, not a set, so :gen-in does not apply to ~
              it."
             name))
        ((and simplify
-             (not (getpropc 'defunz-simplify 'acl2::macro-args nil
+             (not (getpropc 'gen-in 'acl2::macro-args nil
                             (w state))))
         (er soft ctx
-            ":Simplify needs the book quant-rewrite, which is not included."))
+            ":Gen-in needs the book quant-rewrite, which is not included."))
        (t
         (er-let* ((evs (defunz-events name args dcls body opts disable ctx
                          state)))
@@ -529,7 +529,7 @@
                               `((encapsulate
                                   ()
                                   (local (in-theory (enable ,name)))
-                                  (defunz-simplify ,name))))
+                                  (gen-in ,name))))
                          `((zq-show-theorems
                             ,name ,(zq-generated-theorem-names name
                                                                opts)))))))))))
