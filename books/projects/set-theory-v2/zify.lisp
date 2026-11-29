@@ -23,6 +23,12 @@
 ;   dom-name   (dom (name . args)) = dom
 ;   name-is-fn (in x dom) => (apply (name . args) x) = (fn x ...)
 ;
+; and, with :ran ran (a codomain, which may mention the parameters and
+; :args):
+;
+;   ran-name   (subset (ran (name . args)) ran), with the obligation that fn
+;              maps dom into ran (hints for it: :ran-hints)
+;
 ; In-name is proved with quant-rewrite, with fn disabled when it has a
 ; definition; the others are functional instances of the zify-g-* theorems
 ; below.  Name is disabled after in-name.
@@ -81,6 +87,29 @@
   :hints (("Goal" :use ((:instance in-funp (f (zify-g-graph))
                                    (p (cons x (zify-g-fn x))))))))
 
+;;; The codomain, only for :ran.  It is in its own encapsulate, so that
+;;; instantiating the theorems above needs no codomain.  Zify-g-ran-prop
+;;; stands for the props of the codomain; its witness nil makes the constraint
+;;; trivial here.  Instantiating it costs the obligation that fn maps the
+;;; domain into the codomain.
+
+(encapsulate
+  (((zify-g-ran-prop) => *)
+   ((zify-g-ran) => *))
+  (local (defun zify-g-ran-prop () nil))
+  (local (defun zify-g-ran () 0))
+  (defthm zify-g-maps-to-ran
+    (implies (and (zify-g-ran-prop)
+                  (zify-g-prop)
+                  (in x (zify-g-dom)))
+             (in (zify-g-fn x) (zify-g-ran)))))
+
+(defthmz zify-g-ran-subset
+  (implies (and (zify-g-ran-prop)
+                (zify-g-prop))
+           (subset (ran (zify-g-graph)) (zify-g-ran)))
+  :hints (("Goal" :in-theory (enable ran$in))))
+
 ;;; The macro
 
 (defun zify-fn-parts (fn wrld)
@@ -117,7 +146,13 @@
                          (zify-g-graph (lambda () ,call))
                          (zify-g-fn (lambda (,x) ,fn-call))))
 
-(defun zify-instances (name call dom x fn-call wrld)
+(defun zify-props-conj (props)
+  (declare (xargs :mode :program))
+  (if props
+      `(and ,@(pairlis$ props (make-list (len props))))
+    t))
+
+(defun zify-instances (name call dom x fn-call ran ran-hints wrld)
 
 ; The funp, dom and apply theorems, as functional instances, under the props
 ; of call.
@@ -143,17 +178,39 @@
                   (equal (apply ,call ,x) ,fn-call))
          :props ,props
          :hints (("Goal" :use (,(zify-fi 'zify-g-apply prop dom call x
-                                         fn-call))))))))
+                                         fn-call)))))
+       ,@(and ran
+              (let* ((rprops (zq-theorem-props ran wrld))
+                     (all (append props (set-difference-eq rprops props))))
+                `((defthmz ,(zify-name "RAN-" name "")
+                    (subset (ran ,call) ,ran)
+                    :props ,all
+                    :hints (("Goal"
+                             :use ((:functional-instance
+                                    zify-g-ran-subset
+                                    (zify-g-ran-prop
+                                     (lambda () ,(zify-props-conj rprops)))
+                                    (zify-g-ran (lambda () ,ran))
+                                    (zify-g-prop (lambda () ,prop))
+                                    (zify-g-dom (lambda () ,dom))
+                                    (zify-g-graph (lambda () ,call))
+                                    (zify-g-fn (lambda (,x) ,fn-call))))
+                             ,@(cdr (assoc-equal "Goal" ran-hints)))
+                            ,@(remove1-assoc-equal "Goal" ran-hints)))))))))
 
-(defun zify-events (name fn dom args ctx state)
+(defun zify-events (name fn dom args ran ran-hints ctx state)
   (declare (xargs :mode :program :stobjs state))
   (let ((wrld (w state)))
     (mv-let (msg x params fn-call)
       (zify-fn-parts fn wrld)
       (if msg
           (er soft ctx "~@0" msg)
-        (er-let* ((tdom (acl2::translate dom t nil t ctx wrld state)))
-          (let* ((dom-vars (term-vars-in-order tdom nil)))
+        (er-let* ((tdom (acl2::translate dom t nil t ctx wrld state))
+                  (tran (if ran
+                            (acl2::translate ran t nil t ctx wrld state)
+                          (value nil))))
+          (let* ((dom-vars (term-vars-in-order
+                            (if tran (list 'cons tdom tran) tdom) nil)))
             (cond
              ((member-eq x dom-vars)
               (er soft ctx
@@ -168,9 +225,11 @@
                   x fn args))
              ((not (subsetp-eq dom-vars (append params args)))
               (er soft ctx
-                  "The domain ~x0 mentions ~&1, which must be among the ~
-                   parameters of ~x2 or in :args."
-                  dom (set-difference-eq dom-vars (append params args)) fn))
+                  "The domain ~x0~@1 mentions ~&2, which must be among the ~
+                   parameters of ~x3 or in :args."
+                  dom
+                  (if ran (msg " or the codomain ~x0" ran) "")
+                  (set-difference-eq dom-vars (append params args)) fn))
              ((or (eq x 'p) (member-eq 'p params) (member-eq 'p args))
               (er soft ctx
                   "Zify uses the variable P for pairs, so ~x0 and :args may ~
@@ -201,7 +260,8 @@
                     (in-theory (disable ,name))
                     (make-event
                      (value (zify-instances ',name ',call ',tdom ',x
-                                            ',fn-call (w state))))
+                                            ',fn-call ',tran ',ran-hints
+                                            (w state))))
                     (zq-show-theorems
                      ,name
                      (,in-name
@@ -209,9 +269,10 @@
                       ,(zify-name "DOM-" name "")
                       ,(zify-name "" name
                                   (concatenate 'string "-IS-"
-                                               (symbol-name f))))))))))))))))
+                                               (symbol-name f)))
+                      ,@(and ran (list (zify-name "RAN-" name ""))))))))))))))))
 
-(defmacro zify (name fn &key dom args)
+(defmacro zify (name fn &key dom args ran ran-hints)
 
 ; As in Matt's zify: (name v2 ... vk . args) is the function, where v2 ...
 ; vk are the parameters of fn and args contains the other variables of dom.
@@ -219,4 +280,5 @@
   (if (null dom)
       `(make-event (er soft 'zify "Zify needs a domain, :dom, for ~x0."
                        ',name))
-    `(make-event (zify-events ',name ',fn ',dom ',args 'zify state))))
+    `(make-event (zify-events ',name ',fn ',dom ',args ',ran ',ran-hints
+                              'zify state))))
