@@ -6,6 +6,7 @@
 ; deftypez-disjoint, definez and zdomain.
 
 (include-book "types")
+(include-book "orders")
 (include-book "std/testing/must-fail" :dir :system)
 (include-book "std/testing/assert-bang" :dir :system)
 
@@ -241,12 +242,9 @@
 ; A set type with props (nat-pair's set is a cartesian).
 (definez-gen-set swap nil)
 
-; The props of nat-pair$type-in (its set is a cartesian) are needed here, and
-; defthmz does not find them from the formula.
 (defthmz swap$graph-apply
   (implies (nat-pairp p)
-           (equal (apply (swap$graph) p) (swap p)))
-  :props (zfc zi$1$prop zi$2$prop))
+           (equal (apply (swap$graph) p) (swap p))))
 
 ; Several arguments: zify*, on argument lists.
 (definez nat-times (m :nat n :nat) :nat

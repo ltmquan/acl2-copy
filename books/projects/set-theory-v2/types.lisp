@@ -84,7 +84,6 @@
 ; The tables ztype-table and zsig-table have guards that check their entries
 ; against the events that justify them.
 
-(include-book "orders")
 (include-book "zify")
 
 ; Sets.lisp has in-singleton, singleton-not-0 and in-insert and disables
@@ -370,7 +369,15 @@
        (equal (in x (,type-fn)) (,pred x))
        :hints (("Goal" :use ,holds
                 :in-theory (e/d (,is-set) (,pred ,holds)))
-               (witness x))))))
+               (witness x)))
+
+; Theorems about (name$type) need the props of name$type-in, which come from
+; the set that witnessed name$is-set and so are not among the ancestors of
+; name$type.  Recording them lets defthmz and zify find them.
+
+      (make-event
+       `(table zq-fn-props-table ',',type-fn
+               ',(zt-thm-props ',type-in (w state)))))))
 
 (defun zt-table-event (name pred is-set props wterms)
   (declare (xargs :mode :program))
