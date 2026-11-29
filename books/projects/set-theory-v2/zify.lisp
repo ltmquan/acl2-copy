@@ -120,6 +120,16 @@
 
 ;;; The macro
 
+(defun zify-pkg-witness (fn)
+
+; The symbol for the package of names made from fn: fn, unless it is in the
+; COMMON-LISP package (such as car), where names cannot be defined or bound.
+
+  (declare (xargs :guard (symbolp fn)))
+  (if (equal (symbol-package-name fn) "COMMON-LISP")
+      'zify
+    fn))
+
 (defun zify-fn-parts (fn wrld)
 
 ; (mv erp x params call): the argument, the parameters and the call of fn.
@@ -128,7 +138,7 @@
   (cond ((and (symbolp fn)
               (acl2::function-symbolp fn wrld)
               (eql (len (acl2::formals fn wrld)) 1))
-         (let ((x (packn-pos (list fn "-ARG") fn)))
+         (let ((x (packn-pos (list fn "-ARG") (zify-pkg-witness fn))))
            (mv nil x nil (list fn x))))
         ((and (consp fn)
               (symbolp (car fn))
@@ -421,7 +431,7 @@
 ; followed by *.
 
   (declare (xargs :guard (and (symbolp fn) (posp arity))))
-  (let ((fn* (or fn* (packn-pos (list fn "*") fn)))
+  (let ((fn* (or fn* (packn-pos (list fn "*") (zify-pkg-witness fn))))
         (args (set-difference-eq args params)))
     `(progn
        ,@(and (null dom) '((zify-default-dom-check zify*)))
