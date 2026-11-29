@@ -1836,7 +1836,7 @@
 ;;; defined (as a zsub or zimg, or any function of sets, with defunz),
 ;;; proves the simplified membership rule
 ;;;
-;;;   name$simplified:  (equal (in x (name . formals)) m)
+;;;   name$in:  (equal (in x (name . formals)) m)
 ;;;
 ;;; where m is what the hint makes of membership: (in x (name . formals))
 ;;; rewritten in the current theory (with name$replacement or
@@ -1920,7 +1920,7 @@
             (m (nth 1 p))
             (missing (nth 2 p))
             (how (nth 3 p))
-            (rule-name (or rule-name (packn (list name '$simplified))))
+            (rule-name (or rule-name (packn-pos (list name '$in) name)))
             (wrld (w state)))
         (cond
          ((and missing retry)

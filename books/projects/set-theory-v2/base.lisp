@@ -457,7 +457,7 @@
                   (packn-pos (list name '$set$member) name)
                   (packn-pos (list name '-necc) name)
                   (packn-pos (list name '-suff) name)
-                  (packn-pos (list name '$simplified) name)))))
+                  (packn-pos (list name '$in) name)))))
 
 (defun zq-show-theorems-1 (names wrld state)
   (declare (xargs :mode :program :stobjs state))
@@ -501,7 +501,7 @@
 
 ; Option :simplify t, for a body that is not a quantifier at the top, adds
 ; (defunz-simplify name) after the definition, with name enabled for it: a
-; rule name$simplified for membership in name, proved by quant-rewrite.
+; rule name$in for membership in name, proved by quant-rewrite.
 
   (declare (xargs :mode :program :stobjs state))
   (mv-let (dcls body opts)
