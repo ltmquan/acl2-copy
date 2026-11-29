@@ -26,12 +26,19 @@
 
 (in-package "ZF")
 
-(include-book "quant-rewrite")
+(include-book "orders")
 (include-book "std/testing/must-fail" :dir :system)
 
 (in-theory (disable in-dom in-ran in-dom-implies-in-cons in-cons-implies-in-dom
                     in-ran-implies-in-cons in-cons-implies-in-ran
                     in-cartesian in-union2 in-inter in-inter2 in-inverse))
+
+; The theory books disable each function after its theory; these tests were
+; written with the non-quantifier ones enabled, so that the hint sees inside
+; them.
+(in-theory (enable union2 inter inter2 diff cartesian dom ran inverse funp maps
+                   restrict ran-restrict injectivep bijectivep total-order-on
+                   leastp well-order-on pred))
 
 ;;; No hints: comprehension, and trivial quantifier steps.
 

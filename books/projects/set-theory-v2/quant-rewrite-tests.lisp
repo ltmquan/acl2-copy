@@ -4,7 +4,7 @@
 
 (in-package "ZF")
 
-(include-book "quant-rewrite")
+(include-book "orders")
 (include-book "std/testing/must-fail" :dir :system)
 
 ; The hint records what it does in the state global zqr-log (the kind of
@@ -32,6 +32,13 @@
 (in-theory (disable in-dom in-ran in-dom-implies-in-cons in-cons-implies-in-dom
                     in-ran-implies-in-cons in-cons-implies-in-ran
                     in-cartesian in-union2 in-inter in-inter2 in-inverse))
+
+; The theory books disable each function after its theory; these tests were
+; written with the non-quantifier ones enabled, so that the hint sees inside
+; them.
+(in-theory (enable union2 inter inter2 diff cartesian dom ran inverse funp maps
+                   restrict ran-restrict injectivep bijectivep total-order-on
+                   leastp well-order-on pred))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Tests
@@ -383,7 +390,7 @@
    :rule-classes nil))
 
 (assert-event
- (member-equal '(force (restrict$prop))
+ (member-equal '(force (restrict$set$prop))
                (acl2::flatten-ands-in-lit
                 (cadr (acl2::formula 'two-restricts nil (w state))))))
 
@@ -473,12 +480,19 @@
  (eq (car (simplified-rhs 'dom (w state)))
      (car (caddr (simplified-rhs 'firsts-in (w state))))))
 
-; Membership in pred and restrict is their condition, already: no rule.
-(acl2::must-fail (defunz-simplify pred))
-(acl2::must-fail (defunz-simplify restrict))
+; Pred and restrict are defuns around their set functions, so their rules
+; are the membership theorems themselves: the condition of the set-builder.
+(defunz-simplify pred)
+(defunz-simplify restrict)
 
-; The rule and dom$replacement rewrite the same terms; the rule, newer, is
-; tried first, and the theorem below needs no hint.  (No loop: the right
-; side of the rule does not mention dom.)
+(assert-event
+ (equal (caddr (acl2::formula 'pred$simplified nil (w state)))
+        '(equal (in x1 (pred a x r))
+                (if (in x1 a) (in (cons x1 x) r) 'nil))))
+
+; The rule is about dom itself, so it applies when dom is disabled, as the
+; theory books leave it; then the theorem below needs no other hint.  (No
+; loop: the right side of the rule does not mention dom.)
 (thmz (implies (in x (dom r))
-               (exists y (in (cons x y) r))))
+               (exists y (in (cons x y) r)))
+      :hints (("Goal" :in-theory (disable dom))))

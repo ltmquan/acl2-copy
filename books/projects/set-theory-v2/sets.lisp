@@ -4,7 +4,7 @@
 
 ; Sets: binary union, intersections and difference.
 
-(include-book "base")
+(include-book "quant-rewrite")
 
 (defthmz in-union2
   (equal (in x (union2 a b))
