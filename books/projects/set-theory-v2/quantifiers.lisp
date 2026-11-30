@@ -1269,13 +1269,31 @@
               (rest (zq-elab-witnesses (cdr ws) ctx wrld state)))
       (value (cons tuple rest)))))
 
+(defun zq-tuples-in-vars (tuples vars)
+
+; The tuples whose variables are all among vars.
+
+  (declare (xargs :mode :program))
+  (cond ((endp tuples) nil)
+        ((subsetp-eq (acl2::all-vars1-lst (car tuples) nil) vars)
+         (cons (car tuples) (zq-tuples-in-vars (cdr tuples) vars)))
+        (t (zq-tuples-in-vars (cdr tuples) vars))))
+
 (defun zq-witness-computed (ws used clause stable world ctx state)
+
+; A tuple with a variable that is not in the goal is not used yet: an instance
+; at a variable the goal does not mention cannot help, and the variable may be
+; one that a later hint introduces, such as the sk0, sk1, ... of skolemize.
+
   (declare (xargs :mode :program :stobjs state))
   (if (not stable)
       (value nil)
     (er-let* ((tuples (zq-elab-witnesses ws ctx world state)))
-      (let ((insts (zq-witness-instances (zq-eligible-calls clause world)
-                                         tuples used)))
+      (let ((insts (zq-witness-instances
+                    (zq-eligible-calls clause world)
+                    (zq-tuples-in-vars tuples
+                                       (acl2::all-vars1-lst clause nil))
+                    used)))
         (value
          (and insts
               `(:computed-hint-replacement
