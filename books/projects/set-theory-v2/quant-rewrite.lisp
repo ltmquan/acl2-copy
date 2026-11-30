@@ -2076,6 +2076,87 @@
 (defmacro skolemize ()
   '(zq-skolemize-computed nil clause stable-under-simplificationp world))
 
+;;; The have hint.  (have f1 ... fn), in a list of hints, adds the facts f1,
+;;; ..., fn to the goal in that order, each proved with the earlier ones
+;;; assumed: a fact a rule needs to bind a free variable, for example.  For
+;;; each fact f the goal is split on (have-fact f):
+;;;   - in the branch that proves f, (have-fact f) is a literal to rewrite;
+;;;     have-fact is a disabled identity function, so f inside it is rewritten
+;;;     (and backchained on) but not unfolded by skolemize;
+;;;   - in the branch that assumes f, f is kept as (hide f), which the
+;;;     rewriter neither rewrites nor drops, and hide-forward puts f in the
+;;;     context, where rules find it (free variables included).  A plain
+;;;     hypothesis f would be dropped as soon as the theory proves it.
+;;; Hide-forward is disabled, and enabled by the hint in the goal's theory
+;;; from the first assumed fact on: ACL2 uses hide itself (for example for
+;;; equalities it has used), and those must stay hidden elsewhere.
+
+(defun have-fact (x)
+  (declare (xargs :guard t))
+  x)
+
+(in-theory (disable have-fact))
+
+(defthm hide-forward
+  (implies (hide x) x)
+  :hints (("Goal" :expand ((hide x))))
+  :rule-classes ((:forward-chaining :trigger-terms ((hide x)))))
+
+(in-theory (disable hide-forward))
+
+(defthm have-fact-to-hide
+  (implies (have-fact x) (hide x))
+  :hints (("Goal" :expand ((hide x)) :in-theory (enable have-fact)))
+  :rule-classes nil)
+
+(defun have-elab-facts (facts ctx wrld state)
+  (declare (xargs :mode :program :stobjs state))
+  (if (endp facts)
+      (value nil)
+    (er-let* ((tt (zq-elab-witness (car facts) ctx wrld state))
+              (rest (have-elab-facts (cdr facts) ctx wrld state)))
+      (value (cons (car tt) rest)))))
+
+(defun have-prove-branch-p (clause)
+
+; Clause has a have-fact literal to prove: it is the branch that proves a
+; fact.
+
+  (declare (xargs :mode :program))
+  (cond ((endp clause) nil)
+        ((and (consp (car clause)) (eq (car (car clause)) 'have-fact)) t)
+        (t (have-prove-branch-p (cdr clause)))))
+
+(defun have-computed (facts pspv clause world ctx state)
+  (declare (xargs :mode :program :stobjs state))
+  (if (endp facts)
+      (value nil)
+    (er-let* ((tfs (have-elab-facts facts ctx world state)))
+      (let ((w (list 'have-fact (car tfs))))
+        (cond
+         ((member-equal (list 'not w) clause)
+          (value `(:computed-hint-replacement
+                   ((have-computed ',(cdr facts) pspv clause world ctx state))
+                   :use ((:instance have-fact-to-hide (x ,(car tfs))))
+                   :in-theory
+                   ',(cons '(:forward-chaining hide-forward)
+                           (cadr (zqr-goal-theory
+                                  (acl2::access acl2::rewrite-constant
+                                                (acl2::access
+                                                 acl2::prove-spec-var pspv
+                                                 :rewrite-constant)
+                                                :current-enabled-structure)
+                                  world))))))
+         ((have-prove-branch-p clause)
+          (value nil))
+         (t
+          (value `(:computed-hint-replacement
+                   ((have-computed ',facts pspv clause world ctx state))
+                   :cases (,w)))))))))
+
+(defmacro have (&rest facts)
+  `(have-computed ',facts pspv clause world ctx state))
+
 (defmacro enable-quant-rewrite ()
   '(add-default-hints '((quant-rewrite))))
 
