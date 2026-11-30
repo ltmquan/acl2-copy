@@ -2111,12 +2111,23 @@
   :rule-classes nil)
 
 (defun have-elab-facts (facts ctx wrld state)
+
+; The facts translated, their quantifiers and set-builders replaced by the
+; functions that already exist for them.
+
   (declare (xargs :mode :program :stobjs state))
   (if (endp facts)
       (value nil)
-    (er-let* ((tt (zq-elab-witness (car facts) ctx wrld state))
-              (rest (have-elab-facts (cdr facts) ctx wrld state)))
-      (value (cons (car tt) rest)))))
+    (er-let* ((r (elab-q-lst (list (car facts)) nil nil ctx wrld state)))
+      (if (nth 3 r)
+          (er soft ctx
+              "The fact ~x0 given to have has a quantifier or set-builder that ~
+               has no function yet.  Introduce it with defunz or a theorem ~
+               first."
+              (car facts))
+        (er-let* ((tt (zq-translate-terms (nth 0 r) ctx wrld state))
+                  (rest (have-elab-facts (cdr facts) ctx wrld state)))
+          (value (cons (car tt) rest)))))))
 
 (defun have-computed (facts split pspv clause world ctx state)
 
