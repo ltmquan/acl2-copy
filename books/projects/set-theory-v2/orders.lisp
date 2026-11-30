@@ -4,6 +4,7 @@
 
 (include-book "types")
 (include-book "identity")
+(include-book "compose")
 
 (definez transitive-on (a :all r :relation) :bool
   (forall (x y z)
@@ -200,6 +201,29 @@
            (order-preserving f b r s))
   :hints ((skolemize)))
 
+(defthmz order-preserving-inverse
+  (implies (and (order-preserving f a r s) (bijective f a b))
+           (order-preserving (inverse f) b s r))
+  :hints (("Goal" :in-theory (enable bijective))
+          (skolemize)
+          (witness (:tuple (apply (inverse f) sk1)
+                           (apply (inverse f) sk0)))))
+
+(defthmz order-preserving-id-on
+  (order-preserving (id-on a) a r r)
+  :hints ((skolemize)))
+
+(defthmz order-preserving-compose
+  (implies (and (order-preserving f a r s)
+                (order-preserving g b s u)
+                (bijective f a b) 
+                (bijective g b c))
+           (order-preserving (compose g f) a r u))
+  :hints (("Goal" :in-theory (enable order-preserving-implies-in-cons-apply
+                                     )
+                  )
+          (skolemize)))
+
 (in-theory (disable order-preserving))
 
 (definez isomorphic (a :all r :relation b :all s :relation)
@@ -214,7 +238,15 @@
            (isomorphic a r b s))
   :hints ((witness f)))
 
-(defthmz isormorphic-reflexive
-  (isomorphic a r a r))
+(defthmz isomorphic-reflexive
+  (isomorphic a r a r)
+  :props (zfc id-on$set$prop)
+  :hints ((witness (id-on a))))
+
+(defthmz isomorphic-symmetric
+  (implies (isomorphic a r b s)
+           (isomorphic b s a r))
+  :hints ((skolemize)
+          (witness (inverse sk0))))
 
 (in-theory (disable isomorphic))

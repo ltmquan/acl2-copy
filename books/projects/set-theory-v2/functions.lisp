@@ -66,6 +66,23 @@
            (injective (inverse f)))
   :hints (("Goal" :in-theory (enable funp))))
 
+(defthmz apply-inverse-in-dom
+  (implies (and (injective f) (in y (ran f)))
+           (in (apply (inverse f) y) (dom f)))
+  :hints (("Goal" :use (:instance in-apply-ran
+                                  (f (inverse f))
+                                  (x y)))))
+
+(defthmz apply-apply-inverse
+  (implies (and (injective f) (in y (ran f)))
+           (equal (apply f (apply (inverse f) y)) y))
+  :hints (("Goal" :use ((:instance in-cons-apply
+                                   (f (inverse f))
+                                   (x y))
+                        (:instance in-funp
+                                   (p (cons (apply (inverse f) y) y))))
+                  :in-theory (disable in-cons-apply))))
+
 (in-theory (disable injective))
 
 (defun bijective (f a b)
@@ -73,8 +90,19 @@
        (equal (dom f) a)
        (equal (ran f) b)))
 
+(defthmz bijective-implies-funp
+  (implies (bijective f a b)
+           (funp f))
+  :hints (("Goal" :in-theory (enable injective)))
+  :rule-classes :forward-chaining)
+
 (defthmz bijective-inverse
   (implies (bijective f a b)
            (bijective (inverse f) b a)))
+
+(defthmz bijective-implies-in-apply
+  (implies (and (bijective f a b) (in x a))
+           (in (apply f x) b))
+  :hints (("Goal" :in-theory (enable injective))))
 
 (in-theory (disable bijective))

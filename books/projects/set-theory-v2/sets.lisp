@@ -62,6 +62,13 @@
          (equal x 0))
   :hints ((witness (min-in x))))
 
+(defthmz subset-implies-equal
+  (implies (and (subset x y)
+                (subset y x))
+           (equal x y))
+  :hints (("Goal" :in-theory (enable extensionality)))
+  :rule-classes :forward-chaining)
+
 (defthmz subset-reflexive
   (subset x x)
   :hints ((skolemize)))
