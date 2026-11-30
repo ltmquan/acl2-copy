@@ -57,6 +57,11 @@
   (subset 0 x)
   :hints ((skolemize)))
 
+(defthmdz subset-of-0
+  (equal (subset x 0)
+         (equal x 0))
+  :hints ((witness (min-in x))))
+
 (defthmz subset-reflexive
   (subset x x)
   :hints ((skolemize)))

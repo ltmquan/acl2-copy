@@ -47,8 +47,24 @@
 
 (in-theory (disable funp maps))
 
+(defthmz in-cons-apply
+  (implies (and (funp f) (in x (dom f)))
+           (in (cons x (apply f x)) f))
+  :hints (("Goal" :in-theory (enable in-funp))))
+
+(defthmz in-apply-ran
+  (implies (and (funp f) (in x (dom f)))
+           (in (apply f x) (ran f)))
+  :hints (("Goal" :use in-cons-apply
+                  :in-theory (disable in-cons-apply))))
+
 (defun injective (f)
   (and (funp f) (funp (inverse f))))
+
+(defthmz injective-inverse
+  (implies (injective f)
+           (injective (inverse f)))
+  :hints (("Goal" :in-theory (enable funp))))
 
 (in-theory (disable injective))
 
@@ -56,5 +72,9 @@
   (and (injective f)
        (equal (dom f) a)
        (equal (ran f) b)))
+
+(defthmz bijective-inverse
+  (implies (bijective f a b)
+           (bijective (inverse f) b a)))
 
 (in-theory (disable bijective))

@@ -70,7 +70,7 @@
   (implies (and (zify-g-prop)
                 (in x (zify-g-dom)))
            (in x (dom (zify-g-graph))))
-  :hints (("Goal" :use (:instance in-dom-intro
+  :hints (("Goal" :use (:instance in-dom-when-in-cons
                                   (y (zify-g-fn x)) (r (zify-g-graph))))))
 
 (defthmz zify-g-dom-subset

@@ -31,12 +31,12 @@
   (zimg p (zsub q r (consp q)) (cdr p))
   :gen-in t)
 
-(defthmz in-dom-intro
+(defthmz in-dom-when-in-cons
   (implies (in (cons x y) r)
            (in x (dom r)))
   :hints ((witness (cons x y))))
 
-(defthmz in-ran-intro
+(defthmz in-ran-when-in-cons
   (implies (in (cons x y) r)
            (in y (ran r)))
   :hints ((witness (cons x y))))
@@ -47,7 +47,48 @@
   (zimg p (zsub q r (consp q)) (cons (cdr p) (car p)))
   :gen-in t)
 
+(defthmz relationp-inverse
+  (relationp (inverse r))
+  :hints (("Goal" :in-theory (enable relationp))
+          (skolemize)))
+
 (in-theory (disable inverse))
+
+(defthmz in-cons-inverse
+  (equal (in (cons x y) (inverse r))
+         (in (cons y x) r))
+  :hints ((witness (cons y x))))
+
+(defthmz in-dom-inverse
+  (equal (in x (dom (inverse r)))
+         (in x (ran r)))
+  :hints (("Goal" :in-theory (enable dom$in ran$in))
+          (quant-rewrite)))
+
+(defthmz in-ran-inverse
+  (equal (in y (ran (inverse r)))
+         (in y (dom r)))
+  :hints (("Goal" :in-theory (enable dom$in ran$in))
+          (quant-rewrite)))
+
+(defthmz dom-inverse
+  (equal (dom (inverse r))
+         (ran r))
+  :hints (("Goal" :in-theory (enable extensionality))
+          (skolemize)))
+
+(defthmz ran-inverse
+  (equal (ran (inverse r))
+         (dom r))
+  :hints (("Goal" :in-theory (enable extensionality))
+          (skolemize)))
+
+(defthmz inverse-inverse
+  (implies (relationp r)
+           (equal (inverse (inverse r))
+                  r))
+  :hints (("Goal" :in-theory (enable extensionality))
+          (skolemize)))
 
 (defunz restrict (f c)
   (zsub p f (and (consp p) (in (car p) c)))
