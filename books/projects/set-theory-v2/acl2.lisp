@@ -44,7 +44,8 @@
   (implies (and (in x (v i))
                 (natp i) (natp j) (<= i j))
            (in x (v j)))
-  :hints (("Goal" :use (:instance in-subset (a x) (x (v i)) (y (v j))))))
+  :hints (("Goal" :use (:instance subset-implies-in 
+                                  (a x) (x (v i)) (y (v j))))))
 
 ;;; V_omega is closed under pair and union2, hence under the embedding of
 ;;; ACL2 objects: singleton, cons, n+1 and ztriple.
