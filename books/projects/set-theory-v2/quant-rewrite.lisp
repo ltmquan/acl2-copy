@@ -2076,21 +2076,27 @@
 (defmacro skolemize ()
   '(zq-skolemize-computed nil clause stable-under-simplificationp world))
 
-;;; The have hint.  (have f1 ... fn), in a list of hints, adds the facts f1,
+;;; The have hint.  (have f1 ... fn), in a list of hints, adds the terms f1,
 ;;; ..., fn to the goal in that order, each proved with the earlier ones
 ;;; assumed: a fact a rule needs to bind a free variable, for example.  For
-;;; each fact f the goal is split on (have-fact f):
-;;;   - in the branch that proves f, (have-fact f) is a literal to rewrite;
-;;;     have-fact is a disabled identity function, so f inside it is rewritten
-;;;     (and backchained on) but not unfolded by skolemize;
-;;;   - in the branch that assumes f, f is kept as (hide f), which the
-;;;     rewriter neither rewrites nor drops, and hide-forward puts f in the
-;;;     context, where rules find it (free variables included).  A plain
-;;;     hypothesis f would be dropped as soon as the theory proves it.
-;;; A fact waits until its variables are in the goal, as a witness does.
+;;; each fact f the goal is split on the literal (have-fact (hide f)), which
+;;; the rewriter leaves alone:
+;;;   - in the branch that proves f, the literal is expanded to f, which is
+;;;     then proved like any goal (the other hints apply);
+;;;   - the branch that assumes f goes on at once to the split on the next
+;;;     fact, so the goal is not simplified once for each fact.  Once all
+;;;     facts are split on, they enter the goal, and the branch that proves a
+;;;     later fact gets the earlier ones in the same way.
+;;; A fact enters the goal twice: as f, which is rewritten into hypotheses
+;;; (and may be dropped if the theory proves it), and as (hide f), which the
+;;; rewriter neither rewrites nor drops.  Hide-forward puts f from (hide f)
+;;; in the context, where rules find it as written (free variables
+;;; included), and witness sees the calls in it.
+;;; A fact waits until its variables are in the goal, as a witness does; the
+;;; facts split on before it then enter the goal first.
 ;;; Hide-forward is disabled, and enabled by the hint in the goal's theory
-;;; from the first assumed fact on: ACL2 uses hide itself (for example for
-;;; equalities it has used), and those must stay hidden elsewhere.
+;;; where facts enter: ACL2 uses hide itself (for example for equalities it
+;;; has used), and those must stay hidden elsewhere.
 
 (defun have-fact (x)
   (declare (xargs :guard t))
@@ -2105,8 +2111,13 @@
 
 (in-theory (disable hide-forward))
 
-(defthm have-fact-to-hide
-  (implies (have-fact x) (hide x))
+(defthm have-fact-hide-to-hide
+  (implies (have-fact (hide x)) (hide x))
+  :hints (("Goal" :in-theory (enable have-fact)))
+  :rule-classes nil)
+
+(defthm have-fact-hide-plain
+  (implies (have-fact (hide x)) x)
   :hints (("Goal" :expand ((hide x)) :in-theory (enable have-fact)))
   :rule-classes nil)
 
@@ -2129,48 +2140,90 @@
                   (rest (have-elab-facts (cdr facts) ctx wrld state)))
           (value (cons (car tt) rest)))))))
 
-(defun have-computed (facts split pspv clause world ctx state)
+(defun have-uses (tfs)
 
-; Facts are the facts still to add.  Split is t once the goal has been split
-; on the first of them: the child that assumes it has (not (have-fact f)) as a
-; literal, and every other goal below the split is the branch that proves it
-; (whatever rewriting has made of the literal), where the hint does nothing.
+; The instances that add each of the facts tfs to a goal that assumes it, as
+; f and as (hide f).
+
+  (declare (xargs :mode :program))
+  (if (endp tfs)
+      nil
+    (list* `(:instance have-fact-hide-to-hide (x ,(car tfs)))
+           `(:instance have-fact-hide-plain (x ,(car tfs)))
+           (have-uses (cdr tfs)))))
+
+(defun have-assume (tfs pspv world)
+
+; The hint that adds the facts tfs to the goal, with hide-forward enabled in
+; the goal's theory.
+
+  (declare (xargs :mode :program))
+  `(:use ,(have-uses tfs)
+    :in-theory
+    ',(cons '(:forward-chaining hide-forward)
+            (cadr (zqr-goal-theory
+                   (acl2::access acl2::rewrite-constant
+                                 (acl2::access acl2::prove-spec-var pspv
+                                               :rewrite-constant)
+                                 :current-enabled-structure)
+                   world)))))
+
+(defun have-computed1 (tfs pending split pspv clause world state)
+
+; Tfs are the translated facts still to add.  Split is t once the goal has
+; been split on the first of them, on (have-fact (hide f)): the child that
+; assumes f has the negation of that literal, the child that proves f has the
+; literal itself, and every other goal below the split is below one of those,
+; where the hint does nothing.  Pending are the facts split on earlier that
+; are not yet in the goal.
 
   (declare (xargs :mode :program :stobjs state))
-  (if (endp facts)
+  (if (endp tfs)
       (value nil)
-    (er-let* ((tfs (have-elab-facts facts ctx world state)))
-      (let ((w (list 'have-fact (car tfs))))
+    (let* ((tf (car tfs))
+           (w (list 'have-fact (list 'hide tf))))
+      (cond
+       (split
         (cond
-         (split
-          (if (member-equal (list 'not w) clause)
-              (value `(:computed-hint-replacement
-                       ((have-computed ',(cdr facts) nil pspv clause world
-                                       ctx state))
-                       :use ((:instance have-fact-to-hide (x ,(car tfs))))
-                       :in-theory
-                       ',(cons '(:forward-chaining hide-forward)
-                               (cadr (zqr-goal-theory
-                                      (acl2::access acl2::rewrite-constant
-                                                    (acl2::access
-                                                     acl2::prove-spec-var pspv
-                                                     :rewrite-constant)
-                                                    :current-enabled-structure)
-                                      world)))))
-            (value nil)))
-         ((not (subsetp-eq (acl2::all-vars (car tfs))
-                           (acl2::all-vars1-lst clause nil)))
-          ; A fact with a variable that is not in the goal waits: the
-          ; variable may be one that a later hint introduces, such as the
-          ; sk0, sk1, ... of skolemize.
-          (value nil))
-         (t
-          (value `(:computed-hint-replacement
-                   ((have-computed ',facts t pspv clause world ctx state))
-                   :cases (,w)))))))))
+         ((member-equal (list 'not w) clause)
+          (let ((pending (cons tf pending)))
+            (cond ((endp (cdr tfs))
+                   (value (have-assume pending pspv world)))
+                  ((subsetp-eq (acl2::all-vars (cadr tfs))
+                               (acl2::all-vars1-lst clause nil))
+                   (value `(:computed-hint-replacement
+                            ((have-computed1 ',(cdr tfs) ',pending t pspv
+                                             clause world state))
+                            :cases ((have-fact (hide ,(cadr tfs)))))))
+                  (t
+                   ; The next fact waits for its variables; add the facts
+                   ; split on so far.
+                   (value `(:computed-hint-replacement
+                            ((have-computed1 ',(cdr tfs) nil nil pspv clause
+                                             world state))
+                            ,@(have-assume pending pspv world)))))))
+         ((member-equal w clause)
+          (value `(:expand ((have-fact (hide ,tf)) (hide ,tf) (have-fact ,tf))
+                   ,@(and pending (have-assume pending pspv world)))))
+         (t (value nil))))
+       ((not (subsetp-eq (acl2::all-vars tf)
+                         (acl2::all-vars1-lst clause nil)))
+        ; A fact with a variable that is not in the goal waits: the variable
+        ; may be one that a later hint introduces, such as the sk0, sk1, ...
+        ; of skolemize.
+        (value nil))
+       (t
+        (value `(:computed-hint-replacement
+                 ((have-computed1 ',tfs ',pending t pspv clause world state))
+                 :cases (,w))))))))
+
+(defun have-computed (facts pspv clause world ctx state)
+  (declare (xargs :mode :program :stobjs state))
+  (er-let* ((tfs (have-elab-facts facts ctx world state)))
+    (have-computed1 tfs nil nil pspv clause world state)))
 
 (defmacro have (&rest facts)
-  `(have-computed ',facts nil pspv clause world ctx state))
+  `(have-computed ',facts pspv clause world ctx state))
 
 (defmacro enable-quant-rewrite ()
   '(add-default-hints '((quant-rewrite))))
