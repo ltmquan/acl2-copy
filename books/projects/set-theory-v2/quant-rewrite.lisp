@@ -275,6 +275,13 @@
       nil
     (zqr-insert-by-shape (car xs) (zqr-sort-by-shape (cdr xs)))))
 
+(defun zqr-conjoin-normal (terms)
+
+; The conjunction of terms without repeated conjuncts, for zqr-normalize.
+
+  (declare (xargs :mode :program))
+  (zqr-conjoin (remove-duplicates-equal terms)))
+
 (mutual-recursion
  (defun zqr-normalize (term)
    (declare (xargs :mode :program))
@@ -302,12 +309,12 @@
                    (not (equal c acl2::*t*))
                    (not (equal c acl2::*nil*)))
               ; (if a 'nil c) is (and (not a) c).
-              (zqr-conjoin (zqr-sort-by-shape
+              (zqr-conjoin-normal (zqr-sort-by-shape
                             (cons (list 'if a acl2::*nil* acl2::*t*)
                                   (zqr-conjuncts c)))))
              ((and (equal b acl2::*t*) (equal c acl2::*nil*)) a)
              ((equal c acl2::*nil*)
-              (zqr-conjoin (zqr-sort-by-shape
+              (zqr-conjoin-normal (zqr-sort-by-shape
                             (append (zqr-conjuncts a) (zqr-conjuncts b)))))
              ; (implies a (implies b2 p)) is (implies (and a b2) p).
              ((and (equal c acl2::*t*)
@@ -315,7 +322,7 @@
                    (eq (car b) 'if)
                    (equal (cadddr b) acl2::*t*))
               (list 'if
-                    (zqr-conjoin (zqr-sort-by-shape
+                    (zqr-conjoin-normal (zqr-sort-by-shape
                                   (append (zqr-conjuncts a)
                                           (zqr-conjuncts (cadr b)))))
                     (caddr b)
