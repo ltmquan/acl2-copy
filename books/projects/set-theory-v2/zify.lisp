@@ -26,7 +26,8 @@
 ; and, with :ran ran (a codomain, which may mention the parameters and
 ; :args):
 ;
-;   ran-name   (subset (ran (name . args)) ran), with the obligation that fn
+;   subset-ran-name
+;              (subset (ran (name . args)) ran), with the obligation that fn
 ;              maps dom into ran (hints for it: :ran-hints)
 ;
 ; As in Matt's zify, :props (zero-ary props) and :xhyps (terms in the
@@ -233,7 +234,7 @@
        ,@(and ran
               (let* ((rprops (zq-theorem-props ran wrld))
                      (all (append props (set-difference-eq rprops props))))
-                `((defthmz ,(zify-name "RAN-" name "")
+                `((defthmz ,(zify-name "SUBSET-RAN-" name "")
                     ,(zify-implies fhyps `(subset (ran ,call) ,ran))
                     :props ,all
                     :hints (("Goal"
@@ -334,7 +335,7 @@
                               ,(zify-name "" name
                                           (concatenate 'string "-IS-"
                                                        (symbol-name f)))
-                              ,@(and ran (list (zify-name "RAN-" name ""))))))
+                              ,@(and ran (list (zify-name "SUBSET-RAN-" name ""))))))
                      (has-def (getpropc f 'acl2::def-bodies nil wrld))
                      (in-name (zify-name "IN-" name "")))
                 (value
