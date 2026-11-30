@@ -92,4 +92,22 @@
            (subset (powerset x) (powerset y)))
   :hints ((skolemize)))
 
+(defthmz subset-inter2-1
+  (subset (inter2 x y) x)
+  :hints ((skolemize))
+  :rule-classes (:rewrite 
+                 (:forward-chaining :trigger-terms ((inter2 x y)))))
+
+(defthmz subset-inter2-2
+  (subset (inter2 x y) y)
+  :hints ((skolemize))
+  :rule-classes (:rewrite
+                 (:forward-chaining :trigger-terms ((inter2 x y)))))
+
 (in-theory (disable subset))
+
+(defthmz in-when-in-min-in-diff
+  (implies (and (in z (min-in (diff b a)))
+                (in z b))
+           (in z a))
+  :hints (("Goal" :cases ((in z a)))))

@@ -7,6 +7,27 @@
 (definez transitive (x :all) :bool
   (forall y (implies (in y x) (subset y x))))
 
+(defthmz transitive-implies-subset
+  (implies (and (transitive x)
+                (in y x))
+           (subset y x))
+  :hints ((witness y))
+  :rule-classes (:rewrite :forward-chaining))
+
+(defthmz transitive-inter2
+  (implies (and (transitive x) (transitive y))
+           (transitive (inter2 x y)))
+  :hints ((skolemize)))
+
+(in-theory (disable (:rewrite transitive-implies-subset)))
+
+(defthmz transitive-insert
+  (implies (transitive x)
+           (transitive (insert x x)))
+  :hints ((skolemize)))
+
+(in-theory (disable transitive))
+
 (definez in-rel (x :all) :relation
   (zsub p (cartesian x x) (in (car p) (cdr p)))
   :gen-in t)
@@ -17,7 +38,108 @@
   :satisfies (and (transitive x)
                   (well-order-on x (in-rel x))))
 
+;;; ordinal x and y in x => ordinal y
+
+(defthmz in-irreflexive
+  (not (in x x))
+  :hints (("Goal" :use ((:instance min-in-1 (z (singleton x)))
+                        (:instance min-in-2 (z (singleton x)) (a x))))))
+
+(defthmz in-transitive-when-total-order-on
+  (implies (and (total-order-on x (in-rel x))
+                (in u x) (in v x) (in w x)
+                (in u v) (in v w))
+           (in u w))
+  :hints (("Goal" :in-theory (enable total-order-on))
+          (witness (:tuple u v w))))
+
+(defthmz in-trichotomy-when-total-order-on
+  (implies (and (total-order-on x (in-rel x))
+                (in u x) (in v x)
+                (not (in u v)) (not (equal u v)))
+           (in v u))
+  :hints (("Goal" :in-theory (enable total-order-on))
+          (witness (:tuple u v))))
+
+(defthmz least-min-in-when-total-order-on
+  (implies (and (total-order-on a (in-rel a))
+                (subset b a) (not (equal b 0)))
+           (least (min-in b) b (in-rel a)))
+  :hints (("Goal" :in-theory (enable least subset-implies-in))
+          (skolemize)))
+
+(defthmz well-order-on-in-rel-when-total-order-on
+  (implies (total-order-on a (in-rel a))
+           (well-order-on a (in-rel a)))
+  :hints (("Goal" :in-theory (enable well-order-on))
+          (skolemize)
+          (witness (min-in sk0))))
+
+(defthmz in-ordinal-implies-transitive
+  (implies (and (ordinalp x)
+                (in y x))
+           (transitive y))
+  :hints (("Goal" :in-theory (enable well-order-on))
+          (skolemize)))
+
+(defthmz in-ordinal-implies-total-order-on
+  (implies (and (ordinalp x)
+                (in y x))
+           (total-order-on y (in-rel y)))
+  :hints (("Goal" :in-theory (enable well-order-on)
+                  :expand (total-order-on y (in-rel y)))
+          (skolemize)))
+
 (defthmz in-ordinal-implies-ordinal
   (implies (and (ordinalp x)
                 (in y x))
+           (ordinalp y))
+  :hints (("Goal" :in-theory (disable ordinalp)
+                  :expand (ordinalp y))))
+
+;;; ordinal x => ordinal (x ∪ {x})
+
+(defthmz total-order-on-insert-in-rel
+  (implies (and (total-order-on x (in-rel x)) (transitive x))
+           (total-order-on (insert x x) (in-rel (insert x x))))
+  :hints (("Goal" :expand (total-order-on (insert x x)
+                                          (in-rel (insert x x))))
+          (skolemize)))
+
+(defthmz ordinalp-insert
+  (implies (ordinalp x)
+           (ordinalp (insert x x))))
+
+;;; ordinal x and ordinal y => ordinal (x ∩ y)
+
+(defthmz total-order-on-in-rel-when-subset
+  (implies (and (subset y x) (total-order-on x (in-rel x)))
+           (total-order-on y (in-rel y)))
+  :hints (("Goal" :expand ((total-order-on y (in-rel y))))
+          (skolemize)))
+
+(defthmz ordinalp-when-transitive-subset
+  (implies (and (ordinalp x)
+                (transitive y)
+                (subset y x))
            (ordinalp y)))
+
+(defthmz ordinalp-inter2
+  (implies (and (ordinalp x) (ordinalp y))
+           (ordinalp (inter2 x y))))
+
+;;; ordinal a and ordinal b and a ⊂ b => a ∈ b
+
+(defthmz min-in-diff-when-proper-subset-ordinal
+  (implies (and (ordinalp a)
+                (ordinalp b)
+                (subset a b)
+                (not (equan a b)))
+           (equal (min-in (diff a b)) a)))
+
+(defthmz in-when-proper-subset-ordinal
+  (implies (and (ordinalp a)
+                (ordinalp b)
+                (subset a b)
+                (not (equal a b)))
+           (in a b)))

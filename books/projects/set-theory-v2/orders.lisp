@@ -157,6 +157,10 @@
          (implies (and (subset b a) (not (equal b 0)))
                   (exists x (least x b r))))))
 
+(defthmz well-order-on-implies-total-order-on
+  (implies (well-order-on a r)
+           (total-order-on a r)))
+
 (defthmz well-order-on-implies-exists-least
   (implies (and (well-order-on a r)
                 (subset b a)
@@ -219,9 +223,8 @@
                 (bijective f a b) 
                 (bijective g b c))
            (order-preserving (compose g f) a r u))
-  :hints (("Goal" :in-theory (enable order-preserving-implies-in-cons-apply
-                                     )
-                  )
+  :hints (("Goal" :in-theory 
+                  (enable order-preserving-implies-in-cons-apply))
           (skolemize)))
 
 (in-theory (disable order-preserving))
@@ -248,5 +251,12 @@
            (isomorphic b s a r))
   :hints ((skolemize)
           (witness (inverse sk0))))
+
+(defthmz isomorphic-transitive
+  (implies (and (isomorphic a r b s) (isomorphic b s c u))
+           (isomorphic a r c u))
+  :props (zfc compose$set$prop cartesian$i1$prop cartesian$i2$prop)
+  :hints ((skolemize)
+          (witness (compose sk0 sk1))))
 
 (in-theory (disable isomorphic))

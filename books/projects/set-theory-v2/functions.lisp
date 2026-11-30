@@ -105,4 +105,8 @@
            (in (apply f x) b))
   :hints (("Goal" :in-theory (enable injective))))
 
+(defthmz bijective-implies-in-dom
+  (implies (and (bijective f a b) (in x a))
+           (in x (dom f))))
+
 (in-theory (disable bijective))
