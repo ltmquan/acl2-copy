@@ -2087,6 +2087,7 @@
 ;;;     rewriter neither rewrites nor drops, and hide-forward puts f in the
 ;;;     context, where rules find it (free variables included).  A plain
 ;;;     hypothesis f would be dropped as soon as the theory proves it.
+;;; A fact waits until its variables are in the goal, as a witness does.
 ;;; Hide-forward is disabled, and enabled by the hint in the goal's theory
 ;;; from the first assumed fact on: ACL2 uses hide itself (for example for
 ;;; equalities it has used), and those must stay hidden elsewhere.
@@ -2117,45 +2118,48 @@
               (rest (have-elab-facts (cdr facts) ctx wrld state)))
       (value (cons (car tt) rest)))))
 
-(defun have-prove-branch-p (clause)
+(defun have-computed (facts split pspv clause world ctx state)
 
-; Clause has a have-fact literal to prove: it is the branch that proves a
-; fact.
+; Facts are the facts still to add.  Split is t once the goal has been split
+; on the first of them: the child that assumes it has (not (have-fact f)) as a
+; literal, and every other goal below the split is the branch that proves it
+; (whatever rewriting has made of the literal), where the hint does nothing.
 
-  (declare (xargs :mode :program))
-  (cond ((endp clause) nil)
-        ((and (consp (car clause)) (eq (car (car clause)) 'have-fact)) t)
-        (t (have-prove-branch-p (cdr clause)))))
-
-(defun have-computed (facts pspv clause world ctx state)
   (declare (xargs :mode :program :stobjs state))
   (if (endp facts)
       (value nil)
     (er-let* ((tfs (have-elab-facts facts ctx world state)))
       (let ((w (list 'have-fact (car tfs))))
         (cond
-         ((member-equal (list 'not w) clause)
-          (value `(:computed-hint-replacement
-                   ((have-computed ',(cdr facts) pspv clause world ctx state))
-                   :use ((:instance have-fact-to-hide (x ,(car tfs))))
-                   :in-theory
-                   ',(cons '(:forward-chaining hide-forward)
-                           (cadr (zqr-goal-theory
-                                  (acl2::access acl2::rewrite-constant
-                                                (acl2::access
-                                                 acl2::prove-spec-var pspv
-                                                 :rewrite-constant)
-                                                :current-enabled-structure)
-                                  world))))))
-         ((have-prove-branch-p clause)
+         (split
+          (if (member-equal (list 'not w) clause)
+              (value `(:computed-hint-replacement
+                       ((have-computed ',(cdr facts) nil pspv clause world
+                                       ctx state))
+                       :use ((:instance have-fact-to-hide (x ,(car tfs))))
+                       :in-theory
+                       ',(cons '(:forward-chaining hide-forward)
+                               (cadr (zqr-goal-theory
+                                      (acl2::access acl2::rewrite-constant
+                                                    (acl2::access
+                                                     acl2::prove-spec-var pspv
+                                                     :rewrite-constant)
+                                                    :current-enabled-structure)
+                                      world)))))
+            (value nil)))
+         ((not (subsetp-eq (acl2::all-vars (car tfs))
+                           (acl2::all-vars1-lst clause nil)))
+          ; A fact with a variable that is not in the goal waits: the
+          ; variable may be one that a later hint introduces, such as the
+          ; sk0, sk1, ... of skolemize.
           (value nil))
          (t
           (value `(:computed-hint-replacement
-                   ((have-computed ',facts pspv clause world ctx state))
+                   ((have-computed ',facts t pspv clause world ctx state))
                    :cases (,w)))))))))
 
 (defmacro have (&rest facts)
-  `(have-computed ',facts pspv clause world ctx state))
+  `(have-computed ',facts nil pspv clause world ctx state))
 
 (defmacro enable-quant-rewrite ()
   '(add-default-hints '((quant-rewrite))))
