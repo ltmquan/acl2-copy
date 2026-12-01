@@ -19,19 +19,24 @@
   (implies (and (transitive-on a r)
                 (subset b a))
            (transitive-on b r))
-  :hints ((skolemize))
+  :hints ((skolemize)
+          (witness a.6n3 (sk2 sk1 sk0))
+          (witness x.pfx (:tuple sk2 sk1 sk0))))
 
 (defthmz transitive-on-inter2
   (implies (and (transitive-on a r) (transitive-on a s))
            (transitive-on a (inter2 r s)))
-  :hints ((skolemize)))
+  :hints ((skolemize)
+          (witness x.pfx (:tuple sk2 sk1 sk0))
+          (witness x.gtn (:tuple sk2 sk1 sk0))))
 
 (defthmz subset-pred-pred-when-transitive-on
   (implies (and (transitive-on a r)
                 (in x a) (in y a)
                 (in (cons y x) r))
            (subset (pred a y r) (pred a x r)))
-  :hints ((skolemize)))
+  :hints ((skolemize)
+          (witness x.pfx (:tuple sk0 y x))))
 
 (in-theory (disable transitive-on))
 
@@ -45,13 +50,16 @@
 (defthmz trichotomy-on-when-subset
   (implies (and (trichotomy-on a r) (subset b a))
            (trichotomy-on b r))
-  :hints ((skolemize)))
+  :hints ((skolemize)
+          (witness a.6n3 (sk1 sk0))
+          (witness x.2bf (:tuple sk1 sk0))))
 
 (defthmz trichotomy-on-when-subset-rel
   (implies (and (trichotomy-on a r) (subset r s))
            (trichotomy-on a s))
   :hints ((skolemize)
-          (witness x.2bf (:tuple sk0 sk1))))
+          (witness x.2bf (:tuple sk0 sk1))
+          (witness a.l24 ((cons sk0 sk1) (cons sk1 sk0)))))
 
 (in-theory (disable trichotomy-on))
 
@@ -61,12 +69,16 @@
 (defthmz irreflexive-on-when-subset
   (implies (and (irreflexive-on a r) (subset b a))
            (irreflexive-on b r))
-  :hints ((skolemize)))
+  :hints ((skolemize)
+          (witness a.6n3 sk0)
+          (witness x.56m sk0)))
 
 (defthmz irreflexive-on-when-subset-rel
   (implies (and (irreflexive-on a r) (subset s r))
            (irreflexive-on a s))
-  :hints ((skolemize)))
+  :hints ((skolemize)
+          (witness a.8sf (cons sk0 sk0))
+          (witness x.56m sk0)))
 
 (defthmz irreflexive-on-union2
   (equal (irreflexive-on a (union2 r s))
@@ -74,14 +86,18 @@
               (irreflexive-on a s)))
   :hints (("Goal" :cases ((irreflexive-on a (union2 r s))))
           (skolemize)
-          (witness x.tdx sk0)))
+          (witness x.tdx sk0)
+          (witness x.56m sk0)
+          (witness x.6hq sk0)))
 
 (defthmz transitive-on-and-irreflexive-implies-not-in-cons
   (implies (and (transitive-on a r)
                 (irreflexive-on a r)
                 (in x a) (in y a)
                 (in (cons x y) r))
-           (not (in (cons y x) r))))
+           (not (in (cons y x) r)))
+  :hints ((witness x.pfx (:tuple x y x))
+          (witness x.56m x)))
 
 (in-theory (disable irreflexive-on))
 
@@ -108,7 +124,9 @@
                 (least y a r))
            (equal x y))
   :hints ((witness y.ym4 y)
-          (witness y.kgx x))
+          (witness y.kgx x)
+          (witness x.pfx (:tuple x y x))
+          (witness x.56m x))
   :rule-classes nil)
 
 (defthmz least-unique-when-total-order-on
@@ -155,7 +173,9 @@
 (defthmz order-preserving-when-subset
   (implies (and (order-preserving f a r s) (subset b a))
            (order-preserving f b r s))
-  :hints ((skolemize)))
+  :hints ((skolemize)
+          (witness a.6n3 (sk1 sk0))
+          (witness x.34l (:tuple sk1 sk0))))
 
 (defthmz order-preserving-inverse
   (implies (and (order-preserving f a r s) (bijective f a b))
@@ -176,9 +196,9 @@
                 (bijective f a b) 
                 (bijective g b c))
            (order-preserving (compose g f) a r u))
-  :hints (("Goal" :in-theory 
-                  (enable order-preserving-implies-in-cons-apply))
-          (skolemize)))
+  :hints ((skolemize)
+          (witness x.34l (:tuple sk1 sk0))
+          (witness x.e3h (:tuple (apply f sk1) (apply f sk0)))))
 
 (in-theory (disable order-preserving))
 
