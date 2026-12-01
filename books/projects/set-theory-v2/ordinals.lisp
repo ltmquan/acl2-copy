@@ -12,18 +12,12 @@
 (defthmz transitive-inter2
   (implies (and (transitive x) (transitive y))
            (transitive (inter2 x y)))
-  :hints ((skolemize)
-          (witness y.3re sk0)
-          (witness y.uj8 sk0)
-          (witness a.rlq sk1)
-          (witness a.sb7 sk1)))
+  :hints ((skolemize)))
 
 (defthmz transitive-insert
   (implies (transitive x)
            (transitive (insert x x)))
-  :hints ((skolemize)
-          (witness y.3re sk0)
-          (witness a.rlq sk1)))
+  :hints ((skolemize)))
 
 (in-theory (disable transitive))
 
@@ -43,12 +37,6 @@
   (not (in x x))
   :hints (("Goal" :use ((:instance min-in-1 (z (singleton x)))
                         (:instance min-in-2 (z (singleton x)) (a x))))))
-
-(defthmz not-in-when-in-transitive
-  (implies (and (transitive x) (in y x))
-           (not (in x y)))
-  :hints ((witness y.3re y)
-          (witness a.ulk x)))
 
 (defthmz in-transitive-when-total-order-on
   (implies (and (total-order-on x (in-rel x))
@@ -72,7 +60,7 @@
            (least (min-in b) b (in-rel a)))
   :hints (("Goal" :in-theory (enable least))
           (skolemize)
-          (witness a.6n3 ((min-in b) sk0))))
+          (witness a.6n3 (min-in b))))
 
 (defthmz well-order-on-in-rel-when-total-order-on
   (implies (total-order-on a (in-rel a))
@@ -86,10 +74,7 @@
                 (in y x))
            (transitive y))
   :hints (("Goal" :in-theory (enable well-order-on))
-          (skolemize)
-          (witness y.3re (y sk0))
-          (witness a.ulk sk0)
-          (witness a.rlq sk1)))
+          (skolemize)))
 
 (defthmz in-ordinal-implies-total-order-on
   (implies (and (ordinalp x)
@@ -97,9 +82,7 @@
            (total-order-on y (in-rel y)))
   :hints (("Goal" :in-theory (enable well-order-on)
                   :expand (total-order-on y (in-rel y)))
-          (skolemize)
-          (witness y.3re y)
-          (witness a.ulk (sk2 sk1 sk0))))
+          (skolemize)))
 
 (defthmz in-ordinal-implies-ordinal
   (implies (and (ordinalp x)
@@ -124,11 +107,10 @@
 ;;; ordinal x and ordinal y => ordinal (x ∩ y)
 
 (defthmz total-order-on-in-rel-when-subset
-  (implies (and (subset y x) (total-order-on x (in-rel x)))
+  (implies (and (total-order-on x (in-rel x)) (subset y x))
            (total-order-on y (in-rel y)))
   :hints (("Goal" :expand ((total-order-on y (in-rel y))))
-          (skolemize)
-          (witness a.ulk (sk2 sk1 sk0))))
+          (skolemize)))
 
 (defthmz ordinalp-when-transitive-subset
   (implies (and (ordinalp x)
@@ -144,19 +126,28 @@
 ;;; ordinal a and ordinal b and a ⊂ b => a ∈ b
 
 (defthmz subset-min-in-diff
-  (implies (and (transitive b)
-                (subset a b)
-                (not (equal a b)))
+  (implies (transitive b)
            (subset (min-in (diff b a)) a))
-  :hints (("Goal" :in-theory (enable in-when-in-min-in-diff))
-          (skolemize)))
+  :hints (("Goal" :in-theory (e/d (in-when-in-min-in-diff)
+                                  (diff$in)))
+          (skolemize)
+          ;; here, we need (in sk0 b) to use in-when-min-in-diff.
+          ;; since we have (in sk0 (min-in (diff b a))), we need
+          ;; (subset (min-in (diff b a)) b), which we can get via
+          ;; transitivity of b and the fact that
+          ;; (in (min-in (diff b a)) b).
+          ;; That fact is via (subset (diff b a) b).
+          (have (subset (diff b a) b))
+          (witness a.keb (min-in (diff b a)))
+          (have (subset (min-in (diff b a)) b))
+          (witness y.mxn (min-in (diff b a)))))
 
 (defthmz min-in-diff-when-proper-subset-ordinal
   (implies (and (ordinalp a)
                 (ordinalp b)
                 (subset a b)
                 (not (equal a b)))
-           (equal (min-in (diff a b)) a))
+           (equal (min-in (diff b a)) a))
   :hints (("Goal" :in-theory (enable extensionality))
           ;(skolemize)
           ))

@@ -42,7 +42,6 @@
                        (equal (cdr p) (apply f (car p))))))
   :hints (("Goal" :in-theory (enable dom$in))
           (skolemize)
-          (witness p.ap3 p)
           (witness x.mnq (:tuple (car p)
                                  (cdr p)
                                  (apply f (car p))))

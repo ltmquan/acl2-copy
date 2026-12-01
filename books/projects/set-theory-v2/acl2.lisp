@@ -46,8 +46,7 @@
   (implies (and (in x (v i))
                 (natp i) (natp j) (<= i j))
            (in x (v j)))
-  :hints ((have (subset (v i) (v j)))
-          (witness a.4ur x)))
+  :hints ((have (subset (v i) (v j)))))
 
 ;;; V_omega is closed under pair and union2, hence under the embedding of
 ;;; ACL2 objects: singleton, cons, n+1 and ztriple.
@@ -60,9 +59,7 @@
 (defthmz v-union2
   (implies (and (natp k) (in x (v k)) (in y (v k)))
            (in (union2 x y) (v k)))
-  :hints ((skolemize) ("Goal" :in-theory (enable v))
-          (witness a.lmq sk0)
-          (witness a.dvz sk0)))
+  :hints ((skolemize) ("Goal" :in-theory (enable v))))
 
 (defthmz v-omega-p-pair
   (implies (and (natp i) (natp j) (in x (v i)) (in y (v j)))

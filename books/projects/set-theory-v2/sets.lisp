@@ -83,9 +83,7 @@
   (implies (and (subset x y) (subset y z))
            (subset x z))
   :rule-classes (:rewrite :forward-chaining)
-  :hints ((skolemize)
-          (witness a.qsl sk0)
-          (witness a.e28 sk0)))
+  :hints ((skolemize)))
 
 (defthmz subset-powerset
   (implies (subset x y)
