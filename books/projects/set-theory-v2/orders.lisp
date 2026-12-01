@@ -15,17 +15,6 @@
                   (in (cons y z) r))
              (in (cons x z) r))))
 
-(defthmz transitive-on-implies-in-cons
-  (implies (and (transitive-on a r)
-                (in x a) (in y a) (in z a)
-                (in (cons x y) r)
-                (in (cons y z) r))
-           (in (cons x z) r))
-  :hints ((witness x.pfx (:tuple x y z)))
-  :rule-classes (:rewrite :forward-chaining))
-
-(in-theory (disable (:rewrite transitive-on-implies-in-cons)))
-
 (defthmz transitive-on-when-subset
   (implies (and (transitive-on a r)
                 (subset b a))
@@ -53,17 +42,6 @@
                  (in (cons y x) r)
                  (equal x y)))))
 
-(defthmz trichotomy-on-implies-in-cons
-  (implies (and (trichotomy-on a r)
-                (in x a) (in y a)
-                (not (in (cons x y) r))
-                (not (equal x y)))
-           (in (cons y x) r))
-  :hints ((witness x.2bf (:tuple x y)))
-  :rule-classes (:rewrite :forward-chaining))
-
-(in-theory (disable (:rewrite trichotomy-on-implies-in-cons)))
-
 (defthmz trichotomy-on-when-subset
   (implies (and (trichotomy-on a r) (subset b a))
            (trichotomy-on b r))
@@ -79,15 +57,6 @@
 
 (definez irreflexive-on (a :all r :relation) :bool
   (forall x (implies (in x a) (not (in (cons x x) r)))))
-
-(defthmz irreflexive-on-implies-not-in-cons
-  (implies (and (irreflexive-on a r)
-                (in x a))
-           (not (in (cons x x) r)))
-  :hints ((witness x.56m x))
-  :rule-classes (:rewrite :forward-chaining))
-
-(in-theory (disable (:rewrite irreflexive-on-implies-not-in-cons)))
 
 (defthmz irreflexive-on-when-subset
   (implies (and (irreflexive-on a r) (subset b a))
@@ -164,16 +133,6 @@
   (implies (well-order-on a r)
            (total-order-on a r)))
 
-(defthmz well-order-on-implies-exists-least
-  (implies (and (well-order-on a r)
-                (subset b a)
-                (not (equal b 0)))
-           (exists x (least x b r)))
-  :hints ((witness b.usl b))
-  :rule-classes (:rewrite :forward-chaining))
-
-(in-theory (disable (:rewrite well-order-on-implies-exists-least)))
-
 (defthmz well-order-on-when-subset
   (implies (and (well-order-on a r) (subset b a))
            (well-order-on b r))
@@ -192,16 +151,6 @@
                     (in (cons (apply f x)
                               (apply f y))
                         s)))))
-
-(defthmz order-preserving-implies-in-cons-apply
-  (implies (and (order-preserving f a r s)
-                (in x a) (in y a))
-           (equal (in (cons (apply f x) (apply f y)) s)
-                  (in (cons x y) r)))
-  :hints ((witness x.34l (:tuple x y)))
-  :rule-classes (:rewrite :forward-chaining))
-
-(in-theory (disable (:rewrite order-preserving-implies-in-cons-apply)))
 
 (defthmz order-preserving-when-subset
   (implies (and (order-preserving f a r s) (subset b a))
@@ -238,12 +187,6 @@
   (exists f
     (and (bijective f a b)
          (order-preserving f a r s))))
-
-(defthmz isomorphic-when-bijective-order-preserving
-  (implies (and (bijective f a b)
-                (order-preserving f a r s))
-           (isomorphic a r b s))
-  :hints ((witness f.s66 f)))
 
 (defthmz isomorphic-reflexive
   (isomorphic a r a r)

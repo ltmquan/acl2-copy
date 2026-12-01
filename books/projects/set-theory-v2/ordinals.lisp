@@ -9,19 +9,10 @@
 (definez transitive (x :all) :bool
   (forall y (implies (in y x) (subset y x))))
 
-(defthmz transitive-implies-subset
-  (implies (and (transitive x)
-                (in y x))
-           (subset y x))
-  :hints ((witness y.3re y))
-  :rule-classes (:rewrite :forward-chaining))
-
 (defthmz transitive-inter2
   (implies (and (transitive x) (transitive y))
            (transitive (inter2 x y)))
   :hints ((skolemize)))
-
-(in-theory (disable (:rewrite transitive-implies-subset)))
 
 (defthmz transitive-insert
   (implies (transitive x)
@@ -128,7 +119,8 @@
 
 (defthmz ordinalp-inter2
   (implies (and (ordinalp x) (ordinalp y))
-           (ordinalp (inter2 x y))))
+           (ordinalp (inter2 x y)))
+  :hints ((have (subset (inter2 x y) x))))
 
 ;;; ordinal a and ordinal b and a ⊂ b => a ∈ b
 

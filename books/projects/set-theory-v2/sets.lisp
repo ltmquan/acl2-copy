@@ -79,19 +79,13 @@
   (subset x x)
   :hints ((skolemize)))
 
-(defthmz subset-implies-in
-  (implies (and (subset x y) (in a x))
-           (in a y))
-  :hints ((witness a.qsl a))
-  :rule-classes (:rewrite :forward-chaining))
-
-(in-theory (disable (:rewrite subset-implies-in)))
-
 (defthmz subset-transitive
   (implies (and (subset x y) (subset y z))
            (subset x z))
   :rule-classes (:rewrite :forward-chaining)
-  :hints ((skolemize)))
+  :hints ((skolemize)
+          (witness a.qsl sk0)
+          (witness a.e28 sk0)))
 
 (defthmz subset-powerset
   (implies (subset x y)

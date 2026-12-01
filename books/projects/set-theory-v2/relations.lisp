@@ -17,12 +17,6 @@
     (implies (in p r)
              (consp p))))
 
-(defthmz in-relationp
-  (implies (and (relationp r) (in x r))
-           (consp x))
-  :hints ((witness p.n66 x))
-  :rule-classes :forward-chaining)
-
 (in-theory (disable relationp))
 
 (defunz dom (r)
