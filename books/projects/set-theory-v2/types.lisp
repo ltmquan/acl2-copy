@@ -55,8 +55,8 @@
 ; from the components' sets (union2 for oneof, cartesian for cons, insert for
 ; enum of a constant list, powerset for setof, S itself for elementof, and
 ; Comprehension, a generated name$sub, for :satisfies); name$witness-in,
-; (equal (in x S) (namep x)), is proved, and the obligation follows by
-; (witness S).  The props of the sets in the witness hints are added (see
+; (equal (in x S) (namep x)), is proved, and the obligation follows by a
+; witness at S.  The props of the sets in the witness hints are added (see
 ; with-props-of); :props adds more.
 ;
 ; (register-typez name :predicate p [:is-set t :hints h :props ps])
@@ -146,16 +146,36 @@
          (append (cdr (car ws)) (zt-witness-args (cdr ws))))
         (t (cons (car ws) (zt-witness-args (cdr ws))))))
 
-(defun zt-witness-terms (hints)
+(defun zt-witness-list-args (ws wrld)
 
-; The terms in (witness ...) hints.
+; The terms in the list of witnesses of (witness name ws): terms, or lists of
+; terms.
+
+  (declare (xargs :mode :program))
+  (cond ((atom ws) nil)
+        ((and (consp (car ws))
+              (or (consp (car (car ws)))
+                  (not (and (symbolp (car (car ws)))
+                            (or (acl2::function-symbolp (car (car ws)) wrld)
+                                (getpropc (car (car ws)) 'acl2::macro-args
+                                          nil wrld)
+                                (eq (car (car ws)) 'quote))))))
+         (append (car ws) (zt-witness-list-args (cdr ws) wrld)))
+        (t (cons (car ws) (zt-witness-list-args (cdr ws) wrld)))))
+
+(defun zt-witness-terms (hints wrld)
+
+; The terms in (witness name ws) and (zq-witness-all ...) hints.
 
   (declare (xargs :mode :program))
   (cond ((atom hints) nil)
         ((and (consp (car hints)) (eq (car (car hints)) 'witness))
+         (append (zt-witness-list-args (caddr (car hints)) wrld)
+                 (zt-witness-terms (cdr hints) wrld)))
+        ((and (consp (car hints)) (eq (car (car hints)) 'zq-witness-all))
          (append (zt-witness-args (cdr (car hints)))
-                 (zt-witness-terms (cdr hints))))
-        (t (zt-witness-terms (cdr hints)))))
+                 (zt-witness-terms (cdr hints) wrld)))
+        (t (zt-witness-terms (cdr hints) wrld))))
 
 (defun zt-props (terms extra wrld)
 
@@ -393,13 +413,13 @@
       (defthmz-with-props
        ,wterms ,props defthmz ,holds
        (,is-set)
-       :hints (,@hints (skolemize)))
+       :hints (,@hints (zq-skolemize-all)))
       (defthmz-with-props
        ,wterms ,props defthmz ,type-in
        (equal (in x (,type-fn)) (,pred x))
        :hints (("Goal" :use ,holds
                 :in-theory (e/d (,is-set) (,pred ,holds)))
-               (witness x)))
+               (zq-witness-all x)))
 
 ; Theorems about (name$type) need the props of name$type-in, which come from
 ; the set that witnessed name$is-set and so are not among the ancestors of
@@ -574,16 +594,16 @@
                               (and auto
                                    `(("Goal" :in-theory
                                       (e/d (,lemma) (,pred)))
-                                     (witness ,set-term)))))
-                   (wterms (zt-witness-terms hints)))
+                                     (zq-witness-all ,set-term)))))
+                   (wterms (zt-witness-terms hints wrld)))
               (cond
                ((and is-set (null hints))
                 (er soft ctx
                     "~x0 is declared :is-set t, but its proof obligation, ~
                      (exists s (forall x (equal (in x s) (~x1 x)))), cannot ~
                      be proved automatically: ~x2 is not built from types that ~
-                     are sets.  Give :hints for it, for example (witness S) ~
-                     for a set S whose elements are those of the type."
+                     are sets.  Give :hints for it, for example a witness ~
+                     hint at a set S whose elements are those of the type."
                     name pred texp))
                (t
                 (value
@@ -644,10 +664,10 @@
      ((and is-set (null hints))
       (er soft ctx
           "Register-typez ~x0 :is-set t needs :hints for its proof obligation, ~
-           for example (witness S)."
+           for example a witness hint at a set S."
           name))
      (t
-      (let ((wterms (zt-witness-terms hints)))
+      (let ((wterms (zt-witness-terms hints wrld)))
         (value
          (append (and is-set (zt-is-set-events name pred hints props wterms))
                  (list (zt-table-event name pred (and is-set t) props wterms))
@@ -858,7 +878,7 @@
                    (or ',hints
                        (and (getpropc ',name 'acl2::recursivep nil (w state))
                             '(("Goal" :induct (,name ,@vars)))))
-                   '((skolemize)))
+                   '((zq-skolemize-all)))
            :rule-classes '((:rewrite :backchain-limit-lst 3)
                            (:forward-chaining
                             :trigger-terms ((,name ,@vars))))))))

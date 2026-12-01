@@ -878,10 +878,15 @@
        (f-put-global 'zqr-missing-props (append old (list prop)) state)))))
 
 (defun zqr-untranslate (term wrld)
+
+; Term untranslated for an event: with the display outside quant mode, and
+; without the installed untranslate-preprocess, which in quant mode adds
+; :quant to calls.
+
   (declare (xargs :mode :program))
-  (acl2::untranslate (let ((d (zq-untranslate-preprocess term wrld)))
-                       (or d term))
-                     nil wrld))
+  (acl2::untranslate1 (let ((d (zq-plain-display term wrld)))
+                        (or d term))
+                      nil (acl2::untrans-table wrld) nil wrld))
 
 (defun zqr-quant-formula (kind bound body wrld)
   (declare (xargs :mode :program))
@@ -1968,17 +1973,24 @@
 
 ; (quant-rewrite) in a list of hints rewrites inside quantifiers and
 ; set-builders, with the laws, in the theory of the goal; (quant-rewrite :laws
-; nil) rewrites pointwise only.
+; nil) rewrites pointwise only.  It needs quant mode.
+
+  `(if (quant-mode-p world)
+       (zqr-computed :main ,(if laws '*zqr-laws* nil) pspv nil nil
+                     *zqr-depth*
+                     *zqr-rounds* clause stable-under-simplificationp world ctx
+                     state)
+     (quant-mode-off-error 'quant-rewrite ctx state)))
+
+(defmacro zq-quant-rewrite-all (&key (laws 't))
+
+; The quant-rewrite hint of proofs that tools generate: it works whether
+; quant mode is on or not.
 
   `(zqr-computed :main ,(if laws '*zqr-laws* nil) pspv nil nil
                  *zqr-depth*
                  *zqr-rounds* clause stable-under-simplificationp world ctx
                  state))
-
-;;; (enable-quant-rewrite) makes (quant-rewrite) a default hint, for every
-;;; later theorem; (disable-quant-rewrite) undoes it.  They are events: use
-;;; (local (enable-quant-rewrite)) in a book so that books including it are
-;;; not affected.
 
 ;;; The skolemize hint.  (skolemize), in a list of hints, unfolds the
 ;;; quantifiers of a stable goal that unfold without choosing a term: a
@@ -2074,6 +2086,19 @@
                  :expand ,calls)))))))
 
 (defmacro skolemize ()
+
+; Needs quant mode.
+
+  '(if (quant-mode-p world)
+       (value (zq-skolemize-computed nil clause stable-under-simplificationp
+                                     world))
+     (quant-mode-off-error 'skolemize ctx state)))
+
+(defmacro zq-skolemize-all ()
+
+; The skolemize hint of proofs that tools generate: it works whether quant
+; mode is on or not.
+
   '(zq-skolemize-computed nil clause stable-under-simplificationp world))
 
 ;;; The have hint.  (have f1 ... fn), in a list of hints, adds the terms f1,
@@ -2223,13 +2248,12 @@
     (have-computed1 tfs nil nil pspv clause world state)))
 
 (defmacro have (&rest facts)
-  `(have-computed ',facts pspv clause world ctx state))
 
-(defmacro enable-quant-rewrite ()
-  '(add-default-hints '((quant-rewrite))))
+; Needs quant mode.
 
-(defmacro disable-quant-rewrite ()
-  '(remove-default-hints '((quant-rewrite))))
+  `(if (quant-mode-p world)
+       (have-computed ',facts pspv clause world ctx state)
+     (quant-mode-off-error 'have ctx state)))
 
 ;;; When no function matches.  A hint cannot define functions, so:
 ;;;
@@ -2471,11 +2495,11 @@
            `(defthmz ,rule-name
               (equal (in ,x (,name ,@(acl2::formals name wrld)))
                      ,(zqr-untranslate m wrld))
-              :hints (,@hints (quant-rewrite)))))))))))
+              :hints (,@hints (zq-quant-rewrite-all)))))))))))
 
 (defmacro gen-in (name &key rule-name hints)
 
-; Hints, as for defthm, are for the proof of the rule, with (quant-rewrite);
+; Hints, as for defthm, are for the proof of the rule, with quant-rewrite;
 ; the rewriting keywords of the hint at "Goal" are also used to work out the
 ; rule (see zqr-goal-rewrite-hints).
 

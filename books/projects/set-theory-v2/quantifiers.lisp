@@ -567,13 +567,225 @@
      (cons (zq-display-term (car terms) tbl avoid)
            (zq-display-term-lst (cdr terms) tbl avoid)))))
 
-(defun zq-untranslate-preprocess (term wrld)
+;;; Quant mode.  (set-quant-mode t) turns on what the quantifier hints
+;;; (skolemize, witness, have, quant-rewrite) need, and those hints work only
+;;; in quant mode.  It changes the display too: each bound variable of a
+;;; quantified call is named by its own name followed by a hash of the call
+;;; (y.K3P), the same in every goal the call appears in, so that a witness
+;;; hint can name the quantifier; and a call of a function defined by a
+;;; quantifier, such as (subset x y), prints with that quantifier:
+;;; (subset x y :quant (forall a.K3P (implies (in a.K3P x) (in a.K3P y)))).
+;;; The extra arguments also keep the display from expanding the call again
+;;; when ACL2 prints its subterms.
+
+(table quant-mode nil nil
+       :guard (and (eq key :on) (booleanp val)))
+
+(defmacro set-quant-mode (flag)
+  `(table quant-mode :on ,flag))
+
+(defun quant-mode-p (wrld)
+  (declare (xargs :mode :program))
+  (cdr (assoc-eq :on (table-alist 'quant-mode wrld))))
+
+(defun quant-mode-off-error (hint ctx state)
+  (declare (xargs :mode :program :stobjs state))
+  (er soft ctx
+      "The ~x0 hint works only in quant mode.  Turn it on with ~x1, for ~
+       example (local ~x1) in a book."
+      hint '(set-quant-mode t)))
+
+;;; The hash of a call: FNV-1a (32 bits) over a fixed encoding of the
+;;; translated term, so the same in every session.  Its low 15 bits give three
+;;; characters from an alphabet without I, O, 0 and 1.
+
+(defun zq-fnv (h b)
+  (declare (xargs :mode :program))
+  (mod (* (logxor h b) 16777619) 4294967296))
+
+(defun zq-fnv-chars (cs h)
+  (declare (xargs :mode :program))
+  (if (endp cs)
+      h
+    (zq-fnv-chars (cdr cs) (zq-fnv h (char-code (car cs))))))
+
+(defun zq-fnv-string (str h)
+  (declare (xargs :mode :program))
+  (zq-fnv-chars (coerce str 'list) h))
+
+(defun zq-hash-term (x h)
+  (declare (xargs :mode :program))
+  (cond ((consp x)
+         (zq-hash-term (cdr x) (zq-hash-term (car x) (zq-fnv h 1))))
+        ((symbolp x)
+         (zq-fnv-string (symbol-name x)
+                        (zq-fnv (zq-fnv-string (symbol-package-name x)
+                                               (zq-fnv h 2))
+                                58)))
+        ((stringp x) (zq-fnv-string x (zq-fnv h 3)))
+        ((characterp x) (zq-fnv (zq-fnv h 4) (char-code x)))
+        (t (zq-fnv-chars (acl2::explode-atom x 10) (zq-fnv h 5)))))
+
+(defconst *zq-hash-alphabet* "ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+
+(defun zq-hash-suffix (call)
+  (declare (xargs :mode :program))
+  (let ((h (zq-hash-term call 2166136261)))
+    (coerce (list (char *zq-hash-alphabet* (mod h 32))
+                  (char *zq-hash-alphabet* (mod (floor h 32) 32))
+                  (char *zq-hash-alphabet* (mod (floor h 1024) 32)))
+            'string)))
+
+(defun zq-quant-names-1 (bound sfx avoid)
+  (declare (xargs :mode :program))
+  (if (endp bound)
+      nil
+    (let* ((v (car bound))
+           (cand (fix-intern-in-pkg-of-sym
+                  (concatenate 'string (symbol-name v) "." sfx)
+                  v))
+           (name (if (member-eq cand avoid)
+                     (acl2::genvar v (symbol-name cand) 1 avoid)
+                   cand)))
+      (acons v name (zq-quant-names-1 (cdr bound) sfx (cons name avoid))))))
+
+(defun zq-quant-names (call bound avoid)
+
+; An alist from the bound variables of call to their names in quant mode: each
+; named by itself, a dot and the hash of call (renamed further only in the
+; unlikely case that the name is a variable of the goal).
+
+  (declare (xargs :mode :program))
+  (zq-quant-names-1 bound (zq-hash-suffix call) avoid))
+
+(defun zq-defined-quant (fn ztbl)
+
+; For a function defined by a quantifier (in zq-table but not generated, so
+; printed as a call), (formals kind bound tbody), with tbody the translated
+; body; nil otherwise.
+
+  (declare (xargs :mode :program))
+  (cond ((endp ztbl) nil)
+        ((eq (car (cdar ztbl)) fn)
+         (let* ((key (caar ztbl))
+                (val (cdar ztbl))
+                (args (nth 1 val))
+                (bvars (nth 3 val))
+                (bound (if (symbolp bvars) (list bvars) bvars))
+                (alist (append (pairlis$ (strip-cdrs
+                                          (zq-canonical-vars 'zq-f 0 args))
+                                         args)
+                               (pairlis$ (strip-cdrs
+                                          (zq-canonical-vars 'zq-b 0 bound))
+                                         bound))))
+           (list args (nth 0 key) bound (acl2::sublis-var alist (nth 3 key)))))
+        (t (zq-defined-quant fn (cdr ztbl)))))
+
+(mutual-recursion
+ (defun zq-qdisplay-term (term tbl ztbl avoid acc)
+
+; Quant mode's display of term: (mv new acc), where acc collects (call . names)
+; for each quantified call, names its bound variables as displayed.
+
+   (declare (xargs :mode :program))
+   (cond
+    ((or (acl2::variablep term) (acl2::fquotep term)) (mv term acc))
+    ((consp (car term))
+     (mv-let (body acc)
+       (zq-qdisplay-term (caddr (car term)) tbl ztbl
+                         (union-eq (cadr (car term)) avoid) acc)
+       (mv-let (args acc)
+         (zq-qdisplay-term-lst (cdr term) tbl ztbl avoid acc)
+         (mv (cons (list 'lambda (cadr (car term)) body) args) acc))))
+    (t
+     (let* ((entry (cdr (assoc-eq (car term) tbl)))
+            (entry (and entry
+                        (eql (len (car entry)) (len (cdr term)))
+                        entry))
+            (dentry (and (not entry)
+                         (zq-defined-quant (car term) ztbl)))
+            (dentry (and dentry
+                         (eql (len (car dentry)) (len (cdr term)))
+                         dentry))
+            (e (or entry dentry)))
+       (if (and e (member-eq (nth 1 e) '(:zsub :zimg)))
+           (let* ((formals (nth 0 e))
+                  (kind (nth 1 e))
+                  (tbody (nth 3 e))
+                  (ren (zq-display-vars (list (nth 2 e))
+                                        (union-eq
+                                         (acl2::all-vars1-lst (cdr term) nil)
+                                         avoid)))
+                  (alist (append ren (pairlis$ formals (cdr term))))
+                  (v (cdar ren))
+                  (avoid2 (cons v avoid)))
+             (mv-let (a acc)
+               (zq-qdisplay-term (acl2::sublis-var alist (car tbody)) tbl ztbl
+                                 avoid2 acc)
+               (mv-let (b acc)
+                 (zq-qdisplay-term (acl2::sublis-var alist (cadr tbody)) tbl
+                                   ztbl avoid2 acc)
+                 (mv (list (if (eq kind :zsub) 'zsub 'zimg) v a b) acc))))
+         (if e
+             (let* ((formals (nth 0 e))
+                    (kind (nth 1 e))
+                    (bound (nth 2 e))
+                    (tbody (nth 3 e))
+                    (ren (zq-quant-names term bound
+                                         (union-eq
+                                          (acl2::all-vars1-lst (cdr term) nil)
+                                          avoid)))
+                    (alist (append ren (pairlis$ formals (cdr term))))
+                    (vars (strip-cdrs ren))
+                    (avoid2 (union-eq vars avoid))
+                    (acc (cons (cons term vars) acc)))
+               (mv-let (body acc)
+                 (zq-qdisplay-term (acl2::sublis-var alist tbody) tbl ztbl
+                                   avoid2 acc)
+                 (let ((q (list kind (if (cdr vars) vars (car vars)) body)))
+                   (if entry
+                       (mv q acc)
+                     (mv-let (args acc)
+                       (zq-qdisplay-term-lst (cdr term) tbl ztbl avoid acc)
+                       (mv (append (cons (car term) args) (list :quant q))
+                           acc))))))
+           (mv-let (args acc)
+             (zq-qdisplay-term-lst (cdr term) tbl ztbl avoid acc)
+             (mv (cons (car term) args) acc))))))))
+ (defun zq-qdisplay-term-lst (terms tbl ztbl avoid acc)
+   (declare (xargs :mode :program))
+   (if (endp terms)
+       (mv nil acc)
+     (mv-let (a acc)
+       (zq-qdisplay-term (car terms) tbl ztbl avoid acc)
+       (mv-let (r acc)
+         (zq-qdisplay-term-lst (cdr terms) tbl ztbl avoid acc)
+         (mv (cons a r) acc))))))
+
+(defun zq-plain-display (term wrld)
+
+; The display of term outside quant mode, or nil if it does not change.  It
+; is also the form to use when a term is turned back into an event, since
+; quant mode's display adds :quant to calls.
+
   (declare (xargs :mode :program))
   (let ((tbl (table-alist 'zq-display-table wrld)))
     (and tbl
          (let ((new (zq-display-term term tbl (acl2::all-vars term))))
            (and (not (equal new term))
                 new)))))
+
+(defun zq-untranslate-preprocess (term wrld)
+  (declare (xargs :mode :program))
+  (if (quant-mode-p wrld)
+      (mv-let (new acc)
+        (zq-qdisplay-term term (table-alist 'zq-display-table wrld)
+                          (table-alist 'zq-table wrld)
+                          (acl2::all-vars term) nil)
+        (declare (ignore acc))
+        (and (not (equal new term))
+             new))
+    (zq-plain-display term wrld)))
 
 ; WARNING: ACL2 has a single untranslate-preprocess entry.  Another book that
 ; sets it, for example misc/untranslate-patterns, overrides this one if it is
@@ -1279,11 +1491,14 @@
          (cons (car tuples) (zq-tuples-in-vars (cdr tuples) vars)))
         (t (zq-tuples-in-vars (cdr tuples) vars))))
 
-(defun zq-witness-computed (ws used clause stable world ctx state)
+(defun zq-witness-all-computed (ws used clause stable world ctx state)
 
-; A tuple with a variable that is not in the goal is not used yet: an instance
-; at a variable the goal does not mention cannot help, and the variable may be
-; one that a later hint introduces, such as the sk0, sk1, ... of skolemize.
+; Instantiates every eligible call at each witness in ws, once the goal is
+; stable.  A tuple with a variable that is not in the goal is not used yet: an
+; instance at a variable the goal does not mention cannot help, and the
+; variable may be one that a later hint introduces, such as the sk0, sk1, ...
+; of skolemize.  For proofs that tools generate (see zq-witness-all); in a
+; proof written by hand, use witness.
 
   (declare (xargs :mode :program :stobjs state))
   (if (not stable)
@@ -1297,16 +1512,110 @@
         (value
          (and insts
               `(:computed-hint-replacement
-                ((zq-witness-computed ',ws ',(append insts used) clause
-                                      stable-under-simplificationp world ctx
-                                      state))
+                ((zq-witness-all-computed ',ws ',(append insts used) clause
+                                          stable-under-simplificationp world
+                                          ctx state))
                 :use ,insts)))))))
 
-(defmacro witness (&rest ws)
+(defmacro zq-witness-all (&rest ws)
 
-; (witness w ... w), in a list of hints: each w is a term, or (:tuple term
-; ... term) for a quantifier with several bound variables.
+; (zq-witness-all w ... w): the witness hint of generated proofs, which do not
+; know the names of the quantifiers in their goals.  Each w is a term, or
+; (:tuple term ... term).  It works whether quant mode is on or not.
 
-  `(zq-witness-computed ',ws nil clause stable-under-simplificationp world ctx
-                        state))
+  `(zq-witness-all-computed ',ws nil clause stable-under-simplificationp world
+                            ctx state))
+
+(defun zq-clause-quant-names (clause tbl ztbl acc)
+
+; (call . names) for the quantified calls of clause, names as quant mode
+; displays them.  A goal is printed one literal at a time.
+
+  (declare (xargs :mode :program))
+  (if (endp clause)
+      acc
+    (mv-let (new acc)
+      (zq-qdisplay-term (car clause) tbl ztbl (acl2::all-vars (car clause))
+                        acc)
+      (declare (ignore new))
+      (zq-clause-quant-names (cdr clause) tbl ztbl acc))))
+
+(defun zq-calls-with-name (name names-alist acc)
+
+; The calls in names-alist with a bound variable displayed as name.
+
+  (declare (xargs :mode :program))
+  (cond ((endp names-alist) acc)
+        ((and (member-equal (symbol-name name)
+                            (acl2::symbol-name-lst (cdar names-alist)))
+              (not (member-equal (caar names-alist) acc)))
+         (zq-calls-with-name name (cdr names-alist)
+                             (cons (caar names-alist) acc)))
+        (t (zq-calls-with-name name (cdr names-alist) acc))))
+
+(defun zq-witness-tuple-forms (terms)
+  (declare (xargs :mode :program))
+  (if (endp terms)
+      nil
+    (cons (cons :tuple (car terms))
+          (zq-witness-tuple-forms (cdr terms)))))
+
+(defun zq-witness-computed (name terms used clause world ctx state)
+
+; The witness hint: instantiates the quantified call of the goal one of whose
+; bound variables quant mode displays as name, at each of terms.  The
+; instances are added as soon as that call and the variables of a term are in
+; the goal, not once the goal is stable, so that the simplification that
+; follows uses them.
+
+  (declare (xargs :mode :program :stobjs state))
+  (if (not (quant-mode-p world))
+      (quant-mode-off-error 'witness ctx state)
+    (let* ((names-alist (zq-clause-quant-names
+                         clause (table-alist 'zq-display-table world)
+                         (table-alist 'zq-table world) nil))
+           (calls (zq-calls-with-name name names-alist nil)))
+      (cond
+       ((endp calls) (value nil))
+       ((cdr calls)
+        (er soft ctx
+            "The name ~x0 in a witness hint names more than one quantified ~
+             call of the goal: ~&1."
+            name calls))
+       (t
+        (let* ((call (car calls))
+               (info (zq-quant-info-1 (car call) (table-alist 'zq-table world)))
+               (eligible (and info
+                              (assoc-equal call (zq-eligible-calls clause
+                                                                   world)))))
+          (if (not eligible)
+              (value nil)
+            (er-let* ((tuples (zq-elab-witnesses
+                               (if (cdr (nth 2 info))
+                                   (zq-witness-tuple-forms terms)
+                                 terms)
+                               ctx world state)))
+              (let ((insts (zq-instances-for-call
+                            call info
+                            (zq-tuples-in-vars tuples
+                                               (acl2::all-vars1-lst clause nil))
+                            used)))
+                (value
+                 (and insts
+                      `(:computed-hint-replacement
+                        ((zq-witness-computed ',name ',terms
+                                              ',(append insts used)
+                                              clause world ctx state))
+                        :use ,insts))))))))))))
+
+(defmacro witness (name terms)
+
+; (witness name (w ... w)), in a list of hints, instantiates the quantified
+; call of the goal one of whose bound variables is displayed as name (in
+; quant mode, a variable with the hash of its call, such as y.K3P) at each w.
+; For a quantifier with one bound variable each w is a term; with several,
+; each w is a list of terms, one for each bound variable in the order
+; displayed.  It needs quant mode.
+
+  `(zq-witness-computed ',name ',terms nil clause world ctx state))
 
