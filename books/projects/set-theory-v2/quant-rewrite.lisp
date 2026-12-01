@@ -2104,30 +2104,24 @@
 ;;; The have hint.  (have f1 ... fn), in a list of hints, adds the terms f1,
 ;;; ..., fn to the goal in that order, each proved with the earlier ones
 ;;; assumed: a fact a rule needs to bind a free variable, for example.  For
-;;; each fact f the goal is split on the literal (have-fact (hide f)), which
-;;; the rewriter leaves alone:
+;;; each fact f the goal is split on the literal (hide f), which the rewriter
+;;; leaves alone:
 ;;;   - in the branch that proves f, the literal is expanded to f, which is
 ;;;     then proved like any goal (the other hints apply);
 ;;;   - the branch that assumes f goes on at once to the split on the next
 ;;;     fact, so the goal is not simplified once for each fact.  Once all
 ;;;     facts are split on, they enter the goal, and the branch that proves a
 ;;;     later fact gets the earlier ones in the same way.
-;;; A fact enters the goal twice: as f, which is rewritten into hypotheses
-;;; (and may be dropped if the theory proves it), and as (hide f), which the
-;;; rewriter neither rewrites nor drops.  Hide-forward puts f from (hide f)
-;;; in the context, where rules find it as written (free variables
-;;; included), and witness sees the calls in it.
+;;; A fact enters the goal twice: as (hide f), the literal split on, which
+;;; the rewriter neither rewrites nor drops, and as f, which is rewritten into
+;;; hypotheses (and may be dropped if the theory proves it).  Hide-forward
+;;; puts f from (hide f) in the context, where rules find it as written (free
+;;; variables included), and witness sees the calls in it.
 ;;; A fact waits until its variables are in the goal, as a witness does; the
 ;;; facts split on before it then enter the goal first.
 ;;; Hide-forward is disabled, and enabled by the hint in the goal's theory
 ;;; where facts enter: ACL2 uses hide itself (for example for equalities it
 ;;; has used), and those must stay hidden elsewhere.
-
-(defun have-fact (x)
-  (declare (xargs :guard t))
-  x)
-
-(in-theory (disable have-fact))
 
 (defthm hide-forward
   (implies (hide x) x)
@@ -2136,14 +2130,9 @@
 
 (in-theory (disable hide-forward))
 
-(defthm have-fact-hide-to-hide
-  (implies (have-fact (hide x)) (hide x))
-  :hints (("Goal" :in-theory (enable have-fact)))
-  :rule-classes nil)
-
-(defthm have-fact-hide-plain
-  (implies (have-fact (hide x)) x)
-  :hints (("Goal" :expand ((hide x)) :in-theory (enable have-fact)))
+(defthm have-hide-plain
+  (implies (hide x) x)
+  :hints (("Goal" :expand ((hide x))))
   :rule-classes nil)
 
 (defun have-elab-facts (facts ctx wrld state)
@@ -2167,15 +2156,14 @@
 
 (defun have-uses (tfs)
 
-; The instances that add each of the facts tfs to a goal that assumes it, as
-; f and as (hide f).
+; The instances that add each of the facts tfs as f to a goal that assumes
+; (hide f).
 
   (declare (xargs :mode :program))
   (if (endp tfs)
       nil
-    (list* `(:instance have-fact-hide-to-hide (x ,(car tfs)))
-           `(:instance have-fact-hide-plain (x ,(car tfs)))
-           (have-uses (cdr tfs)))))
+    (cons `(:instance have-hide-plain (x ,(car tfs)))
+          (have-uses (cdr tfs)))))
 
 (defun have-assume (tfs pspv world)
 
@@ -2196,7 +2184,7 @@
 (defun have-computed1 (tfs pending split pspv clause world state)
 
 ; Tfs are the translated facts still to add.  Split is t once the goal has
-; been split on the first of them, on (have-fact (hide f)): the child that
+; been split on the first of them, on (hide f): the child that
 ; assumes f has the negation of that literal, the child that proves f has the
 ; literal itself, and every other goal below the split is below one of those,
 ; where the hint does nothing.  Pending are the facts split on earlier that
@@ -2206,7 +2194,7 @@
   (if (endp tfs)
       (value nil)
     (let* ((tf (car tfs))
-           (w (list 'have-fact (list 'hide tf))))
+           (w (list 'hide tf)))
       (cond
        (split
         (cond
@@ -2219,7 +2207,7 @@
                    (value `(:computed-hint-replacement
                             ((have-computed1 ',(cdr tfs) ',pending t pspv
                                              clause world state))
-                            :cases ((have-fact (hide ,(cadr tfs)))))))
+                            :cases ((hide ,(cadr tfs))))))
                   (t
                    ; The next fact waits for its variables; add the facts
                    ; split on so far.
@@ -2228,7 +2216,7 @@
                                              world state))
                             ,@(have-assume pending pspv world)))))))
          ((member-equal w clause)
-          (value `(:expand ((have-fact (hide ,tf)) (hide ,tf) (have-fact ,tf))
+          (value `(:expand ((hide ,tf))
                    ,@(and pending (have-assume pending pspv world)))))
          (t (value nil))))
        ((not (subsetp-eq (acl2::all-vars tf)
