@@ -574,9 +574,11 @@
 ;;; (y.K3P), the same in every goal the call appears in, so that a witness
 ;;; hint can name the quantifier; and a call of a function defined by a
 ;;; quantifier, such as (subset x y), prints with that quantifier:
-;;; (subset x y :quant (forall a.K3P (implies (in a.K3P x) (in a.K3P y)))).
-;;; The extra arguments also keep the display from expanding the call again
-;;; when ACL2 prints its subterms.
+;;; (:quant (subset x y) (forall a.K3P (implies (in a.K3P x) (in a.K3P y)))).
+;;; This display is installed as ACL2's untranslate (see zq-untranslate),
+;;; not as its untranslate-preprocess, since a preprocess is applied again to
+;;; every subterm of what it returns, and would expand the call in (:quant
+;;; call ...) again.
 
 (table quant-mode nil nil
        :guard (and (eq key :on) (booleanp val)))
@@ -754,7 +756,7 @@
                        (mv q acc)
                      (mv-let (args acc)
                        (zq-qdisplay-term-lst (cdr term) tbl ztbl avoid acc)
-                       (mv (append (cons (car term) args) (list :quant q))
+                       (mv (list :quant (cons (car term) args) q)
                            acc))))))
            (mv-let (args acc)
              (zq-qdisplay-term-lst (cdr term) tbl ztbl avoid acc)
@@ -784,15 +786,112 @@
 
 (defun zq-untranslate-preprocess (term wrld)
   (declare (xargs :mode :program))
+  (zq-plain-display term wrld))
+
+(defun zq-display-node-p (x)
+  (declare (xargs :mode :program))
+  (and (consp x)
+       (member-eq (car x) '(forall exists zsub zimg :quant))))
+
+(mutual-recursion
+ (defun zq-abstract-nodes (x n alist)
+
+; X is a term in which quant mode's display has put display nodes ((forall v
+; body), (:quant call q), ...).  Returns (mv x' n alist): x' with each
+; outermost node replaced by a fresh variable, alist pairing the variables
+; with the nodes.
+
+   (declare (xargs :mode :program))
+   (cond ((or (atom x) (eq (car x) 'quote)) (mv x n alist))
+         ((zq-display-node-p x)
+          (let ((v (acl2::packn-pos (list 'zq-display-node- n) 'zq-table)))
+            (mv v (1+ n) (acons v x alist))))
+         ((consp (car x))
+          (mv-let (body n alist)
+            (zq-abstract-nodes (caddr (car x)) n alist)
+            (mv-let (args n alist)
+              (zq-abstract-nodes-lst (cdr x) n alist)
+              (mv (cons (list 'lambda (cadr (car x)) body) args) n alist))))
+         (t (mv-let (args n alist)
+              (zq-abstract-nodes-lst (cdr x) n alist)
+              (mv (cons (car x) args) n alist)))))
+ (defun zq-abstract-nodes-lst (xs n alist)
+   (declare (xargs :mode :program))
+   (if (endp xs)
+       (mv nil n alist)
+     (mv-let (a n alist)
+       (zq-abstract-nodes (car xs) n alist)
+       (mv-let (r n alist)
+         (zq-abstract-nodes-lst (cdr xs) n alist)
+         (mv (cons a r) n alist))))))
+
+(defun zq-subst-tree (alist x)
+  (declare (xargs :mode :program))
+  (cond ((atom x)
+         (let ((pair (and (symbolp x) (assoc-eq x alist))))
+           (if pair (cdr pair) x)))
+        (t (cons (zq-subst-tree alist (car x))
+                 (zq-subst-tree alist (cdr x))))))
+
+(mutual-recursion
+ (defun zq-render (x iff-flg wrld)
+
+; The untranslation of x, a term with display nodes: the nodes are taken out,
+; the rest is untranslated as usual (without a preprocess), and the rendered
+; nodes are put back.
+
+   (declare (xargs :mode :program))
+   (mv-let (y n alist)
+     (zq-abstract-nodes x 0 nil)
+     (declare (ignore n))
+     (zq-subst-tree (zq-render-nodes alist wrld)
+                    (acl2::untranslate1 y iff-flg (acl2::untrans-table wrld)
+                                        nil wrld))))
+ (defun zq-render-nodes (alist wrld)
+   (declare (xargs :mode :program))
+   (if (endp alist)
+       nil
+     (let ((node (cdar alist)))
+       (acons (caar alist)
+              (case (car node)
+                (:quant (list :quant
+                              (zq-render (nth 1 node) nil wrld)
+                              (zq-render (nth 2 node) nil wrld)))
+                ((zsub zimg) (list (nth 0 node) (nth 1 node)
+                                   (zq-render (nth 2 node) nil wrld)
+                                   (zq-render (nth 3 node) nil wrld)))
+                (otherwise (list (nth 0 node) (nth 1 node)
+                                 (zq-render (nth 2 node) t wrld))))
+              (zq-render-nodes (cdr alist) wrld))))))
+
+(defun zq-untranslate (term iff-flg wrld)
+
+; ACL2's untranslate (see user-defined-functions-table): quant mode's display
+; when quant mode is on, else the usual untranslate, with the preprocess
+; above.
+
+  (declare (xargs :mode :program))
   (if (quant-mode-p wrld)
       (mv-let (new acc)
         (zq-qdisplay-term term (table-alist 'zq-display-table wrld)
                           (table-alist 'zq-table wrld)
                           (acl2::all-vars term) nil)
         (declare (ignore acc))
-        (and (not (equal new term))
-             new))
-    (zq-plain-display term wrld)))
+        (zq-render new iff-flg wrld))
+    (acl2::untranslate* term iff-flg wrld)))
+
+(defun zq-untranslate-lst-1 (lst iff-flg wrld)
+  (declare (xargs :mode :program))
+  (if (endp lst)
+      nil
+    (cons (zq-untranslate (car lst) iff-flg wrld)
+          (zq-untranslate-lst-1 (cdr lst) iff-flg wrld))))
+
+(defun zq-untranslate-lst (lst iff-flg wrld)
+  (declare (xargs :mode :program))
+  (if (quant-mode-p wrld)
+      (zq-untranslate-lst-1 lst iff-flg wrld)
+    (acl2::untranslate*-lst lst iff-flg wrld)))
 
 ; WARNING: ACL2 has a single untranslate-preprocess entry.  Another book that
 ; sets it, for example misc/untranslate-patterns, overrides this one if it is
@@ -803,6 +902,14 @@
 (table acl2::user-defined-functions-table
        'acl2::untranslate-preprocess
        'zq-untranslate-preprocess)
+
+(table acl2::user-defined-functions-table
+       'acl2::untranslate
+       'zq-untranslate)
+
+(table acl2::user-defined-functions-table
+       'acl2::untranslate-lst
+       'zq-untranslate-lst)
 
 ;;; The elaborator.  For a term x it returns (mv erp (list new ph pending
 ;;; events) state), where new is x with quantifiers replaced by calls, ph is x
@@ -1567,6 +1674,21 @@
     (cons (cons :tuple (car terms))
           (zq-witness-tuple-forms (cdr terms)))))
 
+(defun zq-witness-terms-list (terms wrld)
+
+; The witnesses of (witness name terms): terms itself when it is a list of
+; terms, else the one term it is.  A list whose first element is a function or
+; macro (or quote or lambda) is one term.
+
+  (declare (xargs :mode :program))
+  (cond ((atom terms) (list terms))
+        ((and (symbolp (car terms))
+              (or (member-eq (car terms) '(quote lambda))
+                  (acl2::function-symbolp (car terms) wrld)
+                  (getpropc (car terms) 'acl2::macro-args nil wrld)))
+         (list terms))
+        (t terms)))
+
 (defun zq-witness-computed (name terms used clause world ctx state)
 
 ; The witness hint: instantiates the quantified call of the goal one of whose
@@ -1578,7 +1700,8 @@
   (declare (xargs :mode :program :stobjs state))
   (if (not (quant-mode-p world))
       (quant-mode-off-error 'witness ctx state)
-    (let* ((names-alist (zq-clause-quant-names
+    (let* ((terms (zq-witness-terms-list terms world))
+           (names-alist (zq-clause-quant-names
                          clause (table-alist 'zq-display-table world)
                          (table-alist 'zq-table world) nil))
            (calls (zq-calls-with-name name names-alist nil)))
@@ -1597,11 +1720,19 @@
                                                                    world)))))
           (if (not eligible)
               (value nil)
-            (er-let* ((tuples (zq-elab-witnesses
-                               (if (cdr (nth 2 info))
-                                   (zq-witness-tuple-forms terms)
-                                 terms)
-                               ctx world state)))
+            (er-let* ((tuples
+                       (if (and (cdr (nth 2 info))
+                                (not (acl2::true-list-listp terms)))
+                           (er soft ctx
+                               "The quantifier named ~x0 has ~x1 bound ~
+                                variables, so each witness must be a list of ~
+                                ~x1 terms, but the witnesses are ~x2."
+                               name (len (nth 2 info)) terms)
+                         (zq-elab-witnesses
+                          (if (cdr (nth 2 info))
+                              (zq-witness-tuple-forms terms)
+                            terms)
+                          ctx world state))))
               (let ((insts (zq-instances-for-call
                             call info
                             (zq-tuples-in-vars tuples
@@ -1624,5 +1755,16 @@
 ; each w is a list of terms, one for each bound variable in the order
 ; displayed.  It needs quant mode.
 
-  `(zq-witness-computed ',name ',terms nil clause world ctx state))
+  (cond ((not (and (symbolp name) name (not (keywordp name))))
+         (er hard 'witness
+             "The first argument of a witness hint must be the name of a ~
+              bound variable as quant mode displays it, but it is ~x0."
+             name))
+        ((and (consp terms) (not (true-listp terms)))
+         (er hard 'witness
+             "The second argument of a witness hint must be a term or a ~
+              list of terms, but it is ~x0."
+             terms))
+        (t `(zq-witness-computed ',name ',terms nil clause world ctx
+                                 state))))
 

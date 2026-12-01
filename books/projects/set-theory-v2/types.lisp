@@ -170,7 +170,9 @@
   (declare (xargs :mode :program))
   (cond ((atom hints) nil)
         ((and (consp (car hints)) (eq (car (car hints)) 'witness))
-         (append (zt-witness-list-args (caddr (car hints)) wrld)
+         (append (zt-witness-list-args
+                  (zq-witness-terms-list (caddr (car hints)) wrld)
+                  wrld)
                  (zt-witness-terms (cdr hints) wrld)))
         ((and (consp (car hints)) (eq (car (car hints)) 'zq-witness-all))
          (append (zt-witness-args (cdr (car hints)))
