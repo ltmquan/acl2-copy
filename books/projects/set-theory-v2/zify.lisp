@@ -44,7 +44,7 @@
 
 (include-book "functions")
 
-(local (set-quant-mode t))
+(set-quant-mode t)
 
 ;;; The generic graph
 

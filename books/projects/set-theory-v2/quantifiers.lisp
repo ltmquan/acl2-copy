@@ -582,6 +582,14 @@
        :guard (and (eq key :on) (booleanp val)))
 
 (defmacro set-quant-mode (flag)
+
+; Local to the book or encapsulate it occurs in, as set-default-hints is, so
+; that a book including this one is not affected.  Set-quant-mode! exports
+; it.
+
+  `(local (table quant-mode :on ,flag)))
+
+(defmacro set-quant-mode! (flag)
   `(table quant-mode :on ,flag))
 
 (defun quant-mode-p (wrld)
@@ -591,8 +599,7 @@
 (defun quant-mode-off-error (hint ctx state)
   (declare (xargs :mode :program :stobjs state))
   (er soft ctx
-      "The ~x0 hint works only in quant mode.  Turn it on with ~x1, for ~
-       example (local ~x1) in a book."
+      "The ~x0 hint works only in quant mode.  Turn it on with ~x1."
       hint '(set-quant-mode t)))
 
 ;;; The hash of a call: FNV-1a (32 bits) over a fixed encoding of the
