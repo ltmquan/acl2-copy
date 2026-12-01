@@ -125,9 +125,15 @@
           (skolemize)
           (witness h98 sk0)))
 
-(defthmz diff-empty-when-in-min-in-diff
+(defthmz in-min-in-diff-2
   (equal (in (min-in (diff b a)) a)
          (and (equal (diff b a) 0) (in 0 a)))
   :hints (("Goal" :in-theory (enable in-min-in-when-subset)
                   :cases ((equal (diff b a) 0)))
           (have (in (min-in (diff b a)) (diff b a)))))
+
+(defthmz in-min-in-diff-1
+  (implies (and (subset a b) (not (equal a b)))
+           (in (min-in (diff b a)) b))
+  :hints (("Goal" :use (:instance in-min-in-when-subset
+                                  (a (diff b a))))))

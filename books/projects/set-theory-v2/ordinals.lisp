@@ -148,9 +148,16 @@
                 (subset a b)
                 (not (equal a b)))
            (subset a (min-in (diff b a))))
-  :hints ((skolemize)
-          (have (not (equal sk0 (min-in (diff b a)))))
-          (have (not (in (min-in (diff b a)) sk0)))))
+  :hints (("Goal" :in-theory (enable in-min-in-when-subset))
+          (skolemize)
+          ;; here, we want to use trichotomy using total order of b.
+          ;; let m := (min-in (diff b a))
+          ;; this means we need (not (equal sk0 m)) and (not (in m sk0)).
+          ;; the first, we use a have fact. the second, we know
+          ;; (not (in m a)), so we need (subset sk0 a)
+          (have (not (equal sk0 (min-in (diff b a))))
+                (subset sk0 a))
+          (witness j8l (min-in (diff b a)))))
 
 (defthmz min-in-diff-when-proper-subset-ordinal
   (implies (and (ordinalp a)
@@ -158,13 +165,12 @@
                 (subset a b)
                 (not (equal a b)))
            (equal (min-in (diff b a)) a))
-  :hints (("Goal" :in-theory (enable extensionality))
-          (skolemize)
-          ))
+  :hints (("Goal" :in-theory (enable extensionality))))
 
 (defthmz in-when-proper-subset-ordinal
   (implies (and (ordinalp a)
                 (ordinalp b)
                 (subset a b)
                 (not (equal a b)))
-           (in a b)))
+           (in a b))
+  :hints ((have (equal (min-in (diff b a)) a))))
