@@ -142,6 +142,16 @@
           (have (subset (min-in (diff b a)) b))
           (witness mxn (min-in (diff b a)))))
 
+(defthmz subset-of-min-in-diff-when-total-order-on
+  (implies (and (transitive a)
+                (total-order-on b (in-rel b))
+                (subset a b)
+                (not (equal a b)))
+           (subset a (min-in (diff b a))))
+  :hints ((skolemize)
+          (have (not (equal sk0 (min-in (diff b a)))))
+          (have (not (in (min-in (diff b a)) sk0)))))
+
 (defthmz min-in-diff-when-proper-subset-ordinal
   (implies (and (ordinalp a)
                 (ordinalp b)
@@ -149,7 +159,7 @@
                 (not (equal a b)))
            (equal (min-in (diff b a)) a))
   :hints (("Goal" :in-theory (enable extensionality))
-          ;(skolemize)
+          (skolemize)
           ))
 
 (defthmz in-when-proper-subset-ordinal

@@ -108,3 +108,26 @@
   (implies (and (in z (min-in (diff b a)))
                 (in z b))
            (in z a)))
+
+(defthmdz in-min-in-when-subset
+  (implies (and (subset a b) (not (equal a 0)))
+           (in (min-in a) b))
+  :hints ((witness elp (min-in a))))
+
+(defthmz not-in-when-in-diff
+  (implies (in x (diff y z))
+           (not (in x z))))
+
+(defthmz diff-nonempty-when-proper-subset
+  (implies (and (subset a b) (not (equal a b)))
+           (not (equal (diff b a) 0)))
+  :hints (("Goal" :in-theory (enable extensionality))
+          (skolemize)
+          (witness h98 sk0)))
+
+(defthmz diff-empty-when-in-min-in-diff
+  (equal (in (min-in (diff b a)) a)
+         (and (equal (diff b a) 0) (in 0 a)))
+  :hints (("Goal" :in-theory (enable in-min-in-when-subset)
+                  :cases ((equal (diff b a) 0)))
+          (have (in (min-in (diff b a)) (diff b a)))))
