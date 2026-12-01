@@ -2,6 +2,8 @@
 
 (include-book "types")
 
+(set-quant-mode t)
+
 (definez compose (g :function f :function) :function
   (zsub p (cartesian (dom f) (ran g))
         (exists y (and (in (cons (car p) y) f)
@@ -21,7 +23,8 @@
          (compose (inverse f) (inverse g)))
   :hints (("Goal" :in-theory (enable extensionality))
           (skolemize)
-          (witness sk1)))
+          (witness y.9c8 sk1)
+          (witness y.9ky sk1)))
 
 (defthmz injective-compose
   (implies (and (injective f) (injective g))
@@ -44,7 +47,9 @@
   :hints (("Goal" :in-theory (enable extensionality
                                      dom$in))
           (skolemize)
-          (witness sk1 sk2)))
+          (witness a.xn8 sk1)
+          (witness p-b.bdw sk2)
+          (witness y.scm sk1)))
 
 (defthmz ran-compose-when-subset
   (implies (subset (dom g) (ran f))
@@ -52,7 +57,9 @@
   :hints (("Goal" :in-theory (enable extensionality
                                      ran$in))
           (skolemize)
-          (witness sk1 sk2)))
+          (witness a.fx6 sk1)
+          (witness p-a.8fz sk2)
+          (witness y.wy7 sk1)))
 
 (defthmz apply-compose
   (implies (and (funp f) (funp g)
@@ -63,7 +70,7 @@
   :hints (("Goal" :use (:instance in-funp
                                   (f (compose g f))
                                   (p (cons x (apply g (apply f x))))))
-          (witness (apply f x))))
+          (witness y.3l4 (apply f x))))
 
 (defthmz bijective-compose
   (implies (and (bijective f a b) (bijective g b c))

@@ -4,15 +4,19 @@
 
 (include-book "quant-rewrite")
 
+(set-quant-mode t)
+
 (defthmz pair-not-0
   (not (equal (pair a b) 0))
   :hints (("Goal" :in-theory (enable extensionality))
-          (witness a)))
+          (witness a.qld a)))
 
 (defthmz in-union2
   (equal (in x (union2 a b))
          (or (in x a) (in x b)))
-  :hints ((witness a b) (skolemize)))
+  :hints ((skolemize)
+          (witness y.hwl a)
+          (witness y.hwl b)))
 
 (in-theory (disable union2))
 
@@ -37,7 +41,9 @@
   (equal (in x (inter s))
          (and (not (equal s 0))
               (forall y (implies (in y s) (in x y)))))
-  :hints ((witness (min-in s)) (skolemize)))
+  :hints ((skolemize)
+          (witness y.zyt (min-in s))
+          (witness y.cvk (min-in s))))
 
 (in-theory (disable inter))
 
@@ -60,7 +66,7 @@
 (defthmdz subset-of-0
   (equal (subset x 0)
          (equal x 0))
-  :hints ((witness (min-in x))))
+  :hints ((witness a.f47 (min-in x))))
 
 (defthmz subset-implies-equal
   (implies (and (subset x y)
@@ -76,7 +82,7 @@
 (defthmz subset-implies-in
   (implies (and (subset x y) (in a x))
            (in a y))
-  :hints ((witness a))
+  :hints ((witness a.qsl a))
   :rule-classes (:rewrite :forward-chaining))
 
 (in-theory (disable (:rewrite subset-implies-in)))
@@ -94,20 +100,19 @@
 
 (defthmz subset-inter2-1
   (subset (inter2 x y) x)
-  :hints ((skolemize))
-  :rule-classes (:rewrite 
-                 (:forward-chaining :trigger-terms ((inter2 x y)))))
+  :hints ((skolemize)))
 
 (defthmz subset-inter2-2
   (subset (inter2 x y) y)
-  :hints ((skolemize))
-  :rule-classes (:rewrite
-                 (:forward-chaining :trigger-terms ((inter2 x y)))))
+  :hints ((skolemize)))
+
+(defthmz subset-diff
+  (subset (diff x y) x)
+  :hints ((skolemize)))
 
 (in-theory (disable subset))
 
-(defthmz in-when-in-min-in-diff
+(defthmdz in-when-in-min-in-diff
   (implies (and (in z (min-in (diff b a)))
                 (in z b))
-           (in z a))
-  :hints (("Goal" :cases ((in z a)))))
+           (in z a)))

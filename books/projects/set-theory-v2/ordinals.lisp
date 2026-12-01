@@ -4,6 +4,8 @@
 (include-book "types")
 (include-book "orders")
 
+(set-quant-mode t)
+
 (definez transitive (x :all) :bool
   (forall y (implies (in y x) (subset y x))))
 
@@ -11,7 +13,7 @@
   (implies (and (transitive x)
                 (in y x))
            (subset y x))
-  :hints ((witness y))
+  :hints ((witness y.3re y))
   :rule-classes (:rewrite :forward-chaining))
 
 (defthmz transitive-inter2
@@ -51,7 +53,7 @@
                 (in u v) (in v w))
            (in u w))
   :hints (("Goal" :in-theory (enable total-order-on))
-          (witness (:tuple u v w))))
+          (witness x.nly (:tuple u v w))))
 
 (defthmz in-trichotomy-when-total-order-on
   (implies (and (total-order-on x (in-rel x))
@@ -59,7 +61,7 @@
                 (not (in u v)) (not (equal u v)))
            (in v u))
   :hints (("Goal" :in-theory (enable total-order-on))
-          (witness (:tuple u v))))
+          (witness x.pkl (:tuple u v))))
 
 (defthmz least-min-in-when-total-order-on
   (implies (and (total-order-on a (in-rel a))
@@ -73,7 +75,7 @@
            (well-order-on a (in-rel a)))
   :hints (("Goal" :in-theory (enable well-order-on))
           (skolemize)
-          (witness (min-in sk0))))
+          (witness x.dww (min-in sk0))))
 
 (defthmz in-ordinal-implies-transitive
   (implies (and (ordinalp x)
@@ -130,12 +132,23 @@
 
 ;;; ordinal a and ordinal b and a ⊂ b => a ∈ b
 
+(defthmz subset-min-in-diff
+  (implies (and (transitive b)
+                (subset a b)
+                (not (equal a b)))
+           (subset (min-in (diff b a)) a))
+  :hints (("Goal" :in-theory (enable in-when-in-min-in-diff))
+          (skolemize)))
+
 (defthmz min-in-diff-when-proper-subset-ordinal
   (implies (and (ordinalp a)
                 (ordinalp b)
                 (subset a b)
-                (not (equan a b)))
-           (equal (min-in (diff a b)) a)))
+                (not (equal a b)))
+           (equal (min-in (diff a b)) a))
+  :hints (("Goal" :in-theory (enable extensionality))
+          ;(skolemize)
+          ))
 
 (defthmz in-when-proper-subset-ordinal
   (implies (and (ordinalp a)

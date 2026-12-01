@@ -6,6 +6,8 @@
 (include-book "identity")
 (include-book "compose")
 
+(set-quant-mode t)
+
 (definez transitive-on (a :all r :relation) :bool
   (forall (x y z)
     (implies (and (in x a) (in y a) (in z a)
@@ -19,7 +21,7 @@
                 (in (cons x y) r)
                 (in (cons y z) r))
            (in (cons x z) r))
-  :hints ((witness (:tuple x y z)))
+  :hints ((witness x.pfx (:tuple x y z)))
   :rule-classes (:rewrite :forward-chaining))
 
 (in-theory (disable (:rewrite transitive-on-implies-in-cons)))
@@ -57,7 +59,7 @@
                 (not (in (cons x y) r))
                 (not (equal x y)))
            (in (cons y x) r))
-  :hints ((witness (:tuple x y)))
+  :hints ((witness x.2bf (:tuple x y)))
   :rule-classes (:rewrite :forward-chaining))
 
 (in-theory (disable (:rewrite trichotomy-on-implies-in-cons)))
@@ -71,7 +73,7 @@
   (implies (and (trichotomy-on a r) (subset r s))
            (trichotomy-on a s))
   :hints ((skolemize)
-          (witness (:tuple sk0 sk1))))
+          (witness x.2bf (:tuple sk0 sk1))))
 
 (in-theory (disable trichotomy-on))
 
@@ -82,7 +84,7 @@
   (implies (and (irreflexive-on a r)
                 (in x a))
            (not (in (cons x x) r)))
-  :hints ((witness x))
+  :hints ((witness x.56m x))
   :rule-classes (:rewrite :forward-chaining))
 
 (in-theory (disable (:rewrite irreflexive-on-implies-not-in-cons)))
@@ -103,7 +105,7 @@
               (irreflexive-on a s)))
   :hints (("Goal" :cases ((irreflexive-on a (union2 r s))))
           (skolemize)
-          (witness sk0)))
+          (witness x.tdx sk0)))
 
 (defthmz transitive-on-and-irreflexive-implies-not-in-cons
   (implies (and (transitive-on a r)
@@ -136,7 +138,8 @@
                 (least x a r)
                 (least y a r))
            (equal x y))
-  :hints ((witness x y))
+  :hints ((witness y.ym4 y)
+          (witness y.kgx x))
   :rule-classes nil)
 
 (defthmz least-unique-when-total-order-on
@@ -151,7 +154,7 @@
 
 (in-theory (disable least))
 
-(defunz well-order-on (a r)
+(definez well-order-on (a :all r :relation) :bool
   (and (total-order-on a r)
        (forall b
          (implies (and (subset b a) (not (equal b 0)))
@@ -166,7 +169,7 @@
                 (subset b a)
                 (not (equal b 0)))
            (exists x (least x b r)))
-  :hints ((witness b))
+  :hints ((witness b.usl b))
   :rule-classes (:rewrite :forward-chaining))
 
 (in-theory (disable (:rewrite well-order-on-implies-exists-least)))
@@ -175,7 +178,7 @@
   (implies (and (well-order-on a r) (subset b a))
            (well-order-on b r))
   :hints ((skolemize)
-          (witness sk0)))
+          (witness b.usl sk0)))
 
 (in-theory (disable well-order-on))
 
@@ -195,7 +198,7 @@
                 (in x a) (in y a))
            (equal (in (cons (apply f x) (apply f y)) s)
                   (in (cons x y) r)))
-  :hints ((witness (:tuple x y)))
+  :hints ((witness x.34l (:tuple x y)))
   :rule-classes (:rewrite :forward-chaining))
 
 (in-theory (disable (:rewrite order-preserving-implies-in-cons-apply)))
@@ -210,7 +213,8 @@
            (order-preserving (inverse f) b s r))
   :hints (("Goal" :in-theory (enable bijective))
           (skolemize)
-          (witness (:tuple (apply (inverse f) sk1)
+          (witness x.58n 
+                   (:tuple (apply (inverse f) sk1)
                            (apply (inverse f) sk0)))))
 
 (defthmz order-preserving-id-on
@@ -239,24 +243,24 @@
   (implies (and (bijective f a b)
                 (order-preserving f a r s))
            (isomorphic a r b s))
-  :hints ((witness f)))
+  :hints ((witness f.s66 f)))
 
 (defthmz isomorphic-reflexive
   (isomorphic a r a r)
   :props (zfc id-on$set$prop)
-  :hints ((witness (id-on a))))
+  :hints ((witness f.8db (id-on a))))
 
 (defthmz isomorphic-symmetric
   (implies (isomorphic a r b s)
            (isomorphic b s a r))
   :hints ((skolemize)
-          (witness (inverse sk0))))
+          (witness f.27z (inverse sk0))))
 
 (defthmz isomorphic-transitive
   (implies (and (isomorphic a r b s) (isomorphic b s c u))
            (isomorphic a r c u))
   :props (zfc compose$set$prop cartesian$i1$prop cartesian$i2$prop)
   :hints ((skolemize)
-          (witness (compose sk0 sk1))))
+          (witness f.muc (compose sk0 sk1))))
 
 (in-theory (disable isomorphic))

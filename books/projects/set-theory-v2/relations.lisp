@@ -4,6 +4,8 @@
 
 (include-book "sets")
 
+(set-quant-mode t)
+
 (defunz cartesian (a b)
   (union (zimg x a (zimg y b (cons x y))))
   :gen-in t)
@@ -18,7 +20,7 @@
 (defthmz in-relationp
   (implies (and (relationp r) (in x r))
            (consp x))
-  :hints ((witness x))
+  :hints ((witness p.n66 x))
   :rule-classes :forward-chaining)
 
 (in-theory (disable relationp))
@@ -34,12 +36,12 @@
 (defthmz in-dom-when-in-cons
   (implies (in (cons x y) r)
            (in x (dom r)))
-  :hints ((witness (cons x y))))
+  :hints ((witness p.pxs (cons x y))))
 
 (defthmz in-ran-when-in-cons
   (implies (in (cons x y) r)
            (in y (ran r)))
-  :hints ((witness (cons x y))))
+  :hints ((witness p.fyq (cons x y))))
 
 (in-theory (disable dom ran dom$in ran$in))
 
@@ -56,8 +58,7 @@
 
 (defthmz in-cons-inverse
   (equal (in (cons x y) (inverse r))
-         (in (cons y x) r))
-  :hints ((witness (cons y x))))
+         (in (cons y x) r)))
 
 (defthmz in-dom-inverse
   (equal (in x (dom (inverse r)))

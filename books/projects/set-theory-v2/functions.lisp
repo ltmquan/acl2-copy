@@ -4,6 +4,8 @@
 
 (include-book "relations")
 
+(set-quant-mode t)
+
 (defunz funp (f)
   (and (relationp f)
        (forall (x y z)
@@ -28,8 +30,7 @@
   (implies (in (cons x y) f)
            (in (cons x (apply f x)) f))
   :hints (("Goal" :use apply-choice
-                  :in-theory (enable dom$in))
-          (witness y)))
+                  :in-theory (enable dom$in))))
 
 (in-theory (disable apply))
 
@@ -39,11 +40,12 @@
                   (and (consp p)
                        (in (car p) (dom f))
                        (equal (cdr p) (apply f (car p))))))
-  :hints ((skolemize) ("Goal" :in-theory (enable dom$in))
-          (witness (:tuple (car p)
-                           (cdr p)
-                           (apply f (car p)))
-                   (cdr p))))
+  :hints (("Goal" :in-theory (enable dom$in))
+          (skolemize)
+          (witness x.mnq (:tuple (car p)
+                                 (cdr p)
+                                 (apply f (car p))))
+          (witness p-b.7ey (cdr p))))
 
 (in-theory (disable funp maps))
 

@@ -2,6 +2,8 @@
 
 (include-book "types")
 
+(set-quant-mode t)
+
 (zify id-on identity :dom a :args (a) :ran a)
 
 (defthmz ran-id-on
@@ -9,7 +11,7 @@
   :hints (("Goal" :in-theory (enable extensionality
                                      ran$in))
           (skolemize)
-          (witness sk0)))
+          (witness p-a.cmq sk0)))
 
 (defthmz inverse-id-on
   (equal (inverse (id-on a))
