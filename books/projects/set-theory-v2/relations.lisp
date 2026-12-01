@@ -30,12 +30,12 @@
 (defthmz in-dom-when-in-cons
   (implies (in (cons x y) r)
            (in x (dom r)))
-  :hints ((witness p.pxs (cons x y))))
+  :hints ((witness pxs (cons x y))))
 
 (defthmz in-ran-when-in-cons
   (implies (in (cons x y) r)
            (in y (ran r)))
-  :hints ((witness p.fyq (cons x y))))
+  :hints ((witness fyq (cons x y))))
 
 (in-theory (disable dom ran dom$in ran$in))
 

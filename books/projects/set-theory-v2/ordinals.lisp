@@ -44,7 +44,7 @@
                 (in u v) (in v w))
            (in u w))
   :hints (("Goal" :in-theory (enable total-order-on))
-          (witness x.nly (:tuple u v w))))
+          (witness nly (:tuple u v w))))
 
 (defthmz in-trichotomy-when-total-order-on
   (implies (and (total-order-on x (in-rel x))
@@ -52,7 +52,7 @@
                 (not (in u v)) (not (equal u v)))
            (in v u))
   :hints (("Goal" :in-theory (enable total-order-on))
-          (witness x.pkl (:tuple u v))))
+          (witness pkl (:tuple u v))))
 
 (defthmz least-min-in-when-total-order-on
   (implies (and (total-order-on a (in-rel a))
@@ -60,14 +60,14 @@
            (least (min-in b) b (in-rel a)))
   :hints (("Goal" :in-theory (enable least))
           (skolemize)
-          (witness a.6n3 (min-in b))))
+          (witness fn3 (min-in b))))
 
 (defthmz well-order-on-in-rel-when-total-order-on
   (implies (total-order-on a (in-rel a))
            (well-order-on a (in-rel a)))
   :hints (("Goal" :in-theory (enable well-order-on))
           (skolemize)
-          (witness x.dww (min-in sk0))))
+          (witness dww (min-in sk0))))
 
 (defthmz in-ordinal-implies-transitive
   (implies (and (ordinalp x)
@@ -107,7 +107,7 @@
 ;;; ordinal x and ordinal y => ordinal (x ∩ y)
 
 (defthmz total-order-on-in-rel-when-subset
-  (implies (and (total-order-on x (in-rel x)) (subset y x))
+  (implies (and (subset y x) (total-order-on x (in-rel x)))
            (total-order-on y (in-rel y)))
   :hints (("Goal" :expand ((total-order-on y (in-rel y))))
           (skolemize)))
@@ -138,9 +138,9 @@
           ;; (in (min-in (diff b a)) b).
           ;; That fact is via (subset (diff b a) b).
           (have (subset (diff b a) b))
-          (witness a.keb (min-in (diff b a)))
+          (witness keb (min-in (diff b a)))
           (have (subset (min-in (diff b a)) b))
-          (witness y.mxn (min-in (diff b a)))))
+          (witness mxn (min-in (diff b a)))))
 
 (defthmz min-in-diff-when-proper-subset-ordinal
   (implies (and (ordinalp a)

@@ -881,7 +881,7 @@
 
 ; Term untranslated for an event: with the display outside quant mode, and
 ; without the installed untranslate-preprocess, which in quant mode adds
-; :quant to calls.
+; labels to calls.
 
   (declare (xargs :mode :program))
   (acl2::untranslate1 (let ((d (zq-plain-display term wrld)))

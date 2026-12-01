@@ -569,16 +569,14 @@
 
 ;;; Quant mode.  (set-quant-mode t) turns on what the quantifier hints
 ;;; (skolemize, witness, have, quant-rewrite) need, and those hints work only
-;;; in quant mode.  It changes the display too: each bound variable of a
-;;; quantified call is named by its own name followed by a hash of the call
-;;; (y.K3P), the same in every goal the call appears in, so that a witness
-;;; hint can name the quantifier; and a call of a function defined by a
-;;; quantifier, such as (subset x y), prints with that quantifier:
-;;; (:quant (subset x y) (forall a.K3P (implies (in a.K3P x) (in a.K3P y)))).
-;;; This display is installed as ACL2's untranslate (see zq-untranslate),
-;;; not as its untranslate-preprocess, since a preprocess is applied again to
-;;; every subterm of what it returns, and would expand the call in (:quant
-;;; call ...) again.
+;;; in quant mode.  It changes the display too: each quantified call is
+;;; labelled by a hash of the call, the same in every goal the call appears
+;;; in, so that a witness hint can name it: a call of a
+;;; function defined by a quantifier prints as (K3P := (subset x y)), and a
+;;; quantifier with no name of its own as (K3P := (forall a ...)).  This
+;;; display is installed as ACL2's untranslate (see zq-untranslate), not as
+;;; its untranslate-preprocess, since a preprocess is applied again to every
+;;; subterm of what it returns.
 
 (table quant-mode nil nil
        :guard (and (eq key :on) (booleanp val)))
@@ -606,7 +604,9 @@
 
 ;;; The hash of a call: FNV-1a (32 bits) over a fixed encoding of the
 ;;; translated term, so the same in every session.  Its low 15 bits give three
-;;; characters from an alphabet without I, O, 0 and 1.
+;;; characters from an alphabet without I, O, 0 and 1; a first character that
+;;; is a digit is replaced by a letter from higher bits, since a symbol that
+;;; starts with a digit may print in bars.
 
 (defun zq-fnv (h b)
   (declare (xargs :mode :program))
@@ -640,32 +640,20 @@
 (defun zq-hash-suffix (call)
   (declare (xargs :mode :program))
   (let ((h (zq-hash-term call 2166136261)))
-    (coerce (list (char *zq-hash-alphabet* (mod h 32))
+    (coerce (list (char *zq-hash-alphabet*
+                        (if (< (mod h 32) 24)
+                            (mod h 32)
+                          (mod (floor h 32768) 24)))
                   (char *zq-hash-alphabet* (mod (floor h 32) 32))
                   (char *zq-hash-alphabet* (mod (floor h 1024) 32)))
             'string)))
 
-(defun zq-quant-names-1 (bound sfx avoid)
-  (declare (xargs :mode :program))
-  (if (endp bound)
-      nil
-    (let* ((v (car bound))
-           (cand (fix-intern-in-pkg-of-sym
-                  (concatenate 'string (symbol-name v) "." sfx)
-                  v))
-           (name (if (member-eq cand avoid)
-                     (acl2::genvar v (symbol-name cand) 1 avoid)
-                   cand)))
-      (acons v name (zq-quant-names-1 (cdr bound) sfx (cons name avoid))))))
+(defun zq-label (call)
 
-(defun zq-quant-names (call bound avoid)
-
-; An alist from the bound variables of call to their names in quant mode: each
-; named by itself, a dot and the hash of call (renamed further only in the
-; unlikely case that the name is a variable of the goal).
+; The label of a quantified call in quant mode: the hash of call, as a symbol.
 
   (declare (xargs :mode :program))
-  (zq-quant-names-1 bound (zq-hash-suffix call) avoid))
+  (intern-in-package-of-symbol (zq-hash-suffix call) 'zq-table))
 
 (defun zq-defined-quant (fn ztbl)
 
@@ -693,8 +681,10 @@
 (mutual-recursion
  (defun zq-qdisplay-term (term tbl ztbl avoid acc)
 
-; Quant mode's display of term: (mv new acc), where acc collects (call . names)
-; for each quantified call, names its bound variables as displayed.
+; Quant mode's display of term: (mv new acc), where acc collects (call label)
+; for each quantified call.  A call of a function defined by a quantifier is
+; displayed as (:label label call), a generated one as (:label label (kind
+; vars body)).
 
    (declare (xargs :mode :program))
    (cond
@@ -735,32 +725,37 @@
                  (zq-qdisplay-term (acl2::sublis-var alist (cadr tbody)) tbl
                                    ztbl avoid2 acc)
                  (mv (list (if (eq kind :zsub) 'zsub 'zimg) v a b) acc))))
-         (if e
-             (let* ((formals (nth 0 e))
-                    (kind (nth 1 e))
-                    (bound (nth 2 e))
-                    (tbody (nth 3 e))
-                    (ren (zq-quant-names term bound
-                                         (union-eq
-                                          (acl2::all-vars1-lst (cdr term) nil)
-                                          avoid)))
-                    (alist (append ren (pairlis$ formals (cdr term))))
-                    (vars (strip-cdrs ren))
-                    (avoid2 (union-eq vars avoid))
-                    (acc (cons (cons term vars) acc)))
-               (mv-let (body acc)
-                 (zq-qdisplay-term (acl2::sublis-var alist tbody) tbl ztbl
-                                   avoid2 acc)
-                 (let ((q (list kind (if (cdr vars) vars (car vars)) body)))
-                   (if entry
-                       (mv q acc)
-                     (mv-let (args acc)
-                       (zq-qdisplay-term-lst (cdr term) tbl ztbl avoid acc)
-                       (mv (list :quant (cons (car term) args) q)
-                           acc))))))
+         (cond
+          (entry
+           (let* ((formals (nth 0 e))
+                  (kind (nth 1 e))
+                  (bound (nth 2 e))
+                  (tbody (nth 3 e))
+                  (ren (zq-display-vars bound
+                                        (union-eq
+                                         (acl2::all-vars1-lst (cdr term) nil)
+                                         avoid)))
+                  (alist (append ren (pairlis$ formals (cdr term))))
+                  (vars (strip-cdrs ren))
+                  (avoid2 (union-eq vars avoid))
+                  (label (zq-label term))
+                  (acc (cons (list term label) acc)))
+             (mv-let (body acc)
+               (zq-qdisplay-term (acl2::sublis-var alist tbody) tbl ztbl
+                                 avoid2 acc)
+               (mv (list :label label
+                         (list kind (if (cdr vars) vars (car vars)) body))
+                   acc))))
+          (dentry
+           (let* ((label (zq-label term))
+                  (acc (cons (list term label) acc)))
+             (mv-let (args acc)
+               (zq-qdisplay-term-lst (cdr term) tbl ztbl avoid acc)
+               (mv (list :label label (cons (car term) args)) acc))))
+          (t
            (mv-let (args acc)
              (zq-qdisplay-term-lst (cdr term) tbl ztbl avoid acc)
-             (mv (cons (car term) args) acc))))))))
+             (mv (cons (car term) args) acc)))))))))
  (defun zq-qdisplay-term-lst (terms tbl ztbl avoid acc)
    (declare (xargs :mode :program))
    (if (endp terms)
@@ -775,7 +770,7 @@
 
 ; The display of term outside quant mode, or nil if it does not change.  It
 ; is also the form to use when a term is turned back into an event, since
-; quant mode's display adds :quant to calls.
+; quant mode's display adds labels to calls.
 
   (declare (xargs :mode :program))
   (let ((tbl (table-alist 'zq-display-table wrld)))
@@ -791,13 +786,13 @@
 (defun zq-display-node-p (x)
   (declare (xargs :mode :program))
   (and (consp x)
-       (member-eq (car x) '(forall exists zsub zimg :quant))))
+       (member-eq (car x) '(forall exists zsub zimg :label))))
 
 (mutual-recursion
  (defun zq-abstract-nodes (x n alist)
 
 ; X is a term in which quant mode's display has put display nodes ((forall v
-; body), (:quant call q), ...).  Returns (mv x' n alist): x' with each
+; body), (:label label x), ...).  Returns (mv x' n alist): x' with each
 ; outermost node replaced by a fresh variable, alist pairing the variables
 ; with the nodes.
 
@@ -854,8 +849,7 @@
      (let ((node (cdar alist)))
        (acons (caar alist)
               (case (car node)
-                (:quant (list :quant
-                              (zq-render (nth 1 node) nil wrld)
+                (:label (list (nth 1 node) :=
                               (zq-render (nth 2 node) nil wrld)))
                 ((zsub zimg) (list (nth 0 node) (nth 1 node)
                                    (zq-render (nth 2 node) nil wrld)
@@ -1679,7 +1673,7 @@
 
 (defun zq-clause-quant-names (clause tbl ztbl acc)
 
-; (call . names) for the quantified calls of clause, names as quant mode
+; (call label) for the quantified calls of clause, labels as quant mode
 ; displays them.  A goal is printed one literal at a time.
 
   (declare (xargs :mode :program))
@@ -1693,7 +1687,7 @@
 
 (defun zq-calls-with-name (name names-alist acc)
 
-; The calls in names-alist with a bound variable displayed as name.
+; The calls in names-alist labelled name.
 
   (declare (xargs :mode :program))
   (cond ((endp names-alist) acc)
@@ -1738,8 +1732,8 @@
 
 (defun zq-witness-computed (name terms used clause world ctx state)
 
-; The witness hint: instantiates the quantified call of the goal one of whose
-; bound variables quant mode displays as name, at each of terms.  The
+; The witness hint: instantiates the quantified call of the goal that quant
+; mode labels name, at each of terms.  The
 ; instances are added as soon as that call and the variables of a term are in
 ; the goal, not once the goal is stable, so that the simplification that
 ; follows uses them.
@@ -1756,7 +1750,7 @@
        ((endp calls) (value nil))
        ((cdr calls)
         (er soft ctx
-            "The name ~x0 in a witness hint names more than one quantified ~
+            "The label ~x0 in a witness hint labels more than one quantified ~
              call of the goal: ~&1."
             name calls))
        (t
@@ -1773,14 +1767,14 @@
                          (zq-elab-witnesses terms ctx world state))
                         ((cdr (nth 2 info))
                          (er soft ctx
-                             "The quantifier named ~x0 has ~x1 bound ~
+                             "The quantifier labelled ~x0 has ~x1 bound ~
                               variables, so each witness for it must be ~
                               (:tuple term ... term) with ~x1 terms, but the ~
                               witnesses are ~x2."
                              name (len (nth 2 info)) terms))
                         (t
                          (er soft ctx
-                             "The quantifier named ~x0 has one bound ~
+                             "The quantifier labelled ~x0 has one bound ~
                               variable, so each witness for it must be a ~
                               term, not a :tuple, but the witnesses are ~x1."
                              name terms)))))
@@ -1799,18 +1793,18 @@
 
 (defmacro witness (name terms)
 
-; (witness name (w ... w)), in a list of hints, instantiates the quantified
-; call of the goal one of whose bound variables is displayed as name (in
-; quant mode, a variable with the hash of its call, such as y.K3P) at each w.
-; For a quantifier with one bound variable each w is a term; with several,
-; each w is (:tuple term ... term), one term for each bound variable in the
-; order displayed.  The list may be given as its one witness: (witness name
-; term) or (witness name (:tuple term ... term)).  It needs quant mode.
+; (witness label (w ... w)), in a list of hints, instantiates the quantified
+; call of the goal that quant mode labels label (the hash of the call, as in
+; (K3P := (subset x y))) at each w.  For a quantifier with one bound variable
+; each w is a term; with several, each w is (:tuple term ... term), one term
+; for each bound variable in the order of the quantifier.  The list may be
+; given as its one witness: (witness label term) or (witness label (:tuple
+; term ... term)).  It needs quant mode.
 
   (cond ((not (and (symbolp name) name (not (keywordp name))))
          (er hard 'witness
-             "The first argument of a witness hint must be the name of a ~
-              bound variable as quant mode displays it, but it is ~x0."
+             "The first argument of a witness hint must be the label of a ~
+              quantified call as quant mode displays it, but it is ~x0."
              name))
         ((and (consp terms) (not (true-listp terms)))
          (er hard 'witness

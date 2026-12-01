@@ -9,14 +9,14 @@
 (defthmz pair-not-0
   (not (equal (pair a b) 0))
   :hints (("Goal" :in-theory (enable extensionality))
-          (witness a.qld a)))
+          (witness qld a)))
 
 (defthmz in-union2
   (equal (in x (union2 a b))
          (or (in x a) (in x b)))
   :hints ((skolemize)
-          (witness y.hwl a)
-          (witness y.hwl b)))
+          (witness hwl a)
+          (witness hwl b)))
 
 (in-theory (disable union2))
 
@@ -42,8 +42,8 @@
          (and (not (equal s 0))
               (forall y (implies (in y s) (in x y)))))
   :hints ((skolemize)
-          (witness y.zyt (min-in s))
-          (witness y.cvk (min-in s))))
+          (witness zyt (min-in s))
+          (witness cvk (min-in s))))
 
 (in-theory (disable inter))
 
@@ -66,7 +66,7 @@
 (defthmdz subset-of-0
   (equal (subset x 0)
          (equal x 0))
-  :hints ((witness a.f47 (min-in x))))
+  :hints ((witness f47 (min-in x))))
 
 (defthmz subset-implies-equal
   (implies (and (subset x y)

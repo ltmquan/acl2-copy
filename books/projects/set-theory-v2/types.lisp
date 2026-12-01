@@ -1163,61 +1163,61 @@
 
 (register-typez nat :predicate natp
   :is-set t
-  :hints ((witness s.9hp (omega))))
+  :hints ((witness xhp (omega))))
 
 (register-typez boolean :predicate booleanp
   :is-set t
-  :hints ((witness s.ye6 (pair t nil))))
+  :hints ((witness ye6 (pair t nil))))
 
 (register-typez bool :predicate booleanp
   :is-set t
-  :hints ((witness s.l89 (pair t nil))))
+  :hints ((witness l89 (pair t nil))))
 
 (defunz integer$sub () (zsub x (acl2) (integerp x)))
 
 (register-typez integer :predicate integerp
   :is-set t
-  :hints ((witness s.sgt (integer$sub))))
+  :hints ((witness sgt (integer$sub))))
 
 (defunz pos$sub () (zsub x (acl2) (posp x)))
 
 (register-typez pos :predicate posp
   :is-set t
-  :hints ((witness s.a7g (pos$sub))))
+  :hints ((witness a7g (pos$sub))))
 
 (defunz rational$sub () (zsub x (acl2) (rationalp x)))
 
 (register-typez rational :predicate rationalp
   :is-set t
-  :hints ((witness s.a85 (rational$sub))))
+  :hints ((witness a85 (rational$sub))))
 
 (defunz acl2-number$sub () (zsub x (acl2) (acl2-numberp x)))
 
 (register-typez acl2-number :predicate acl2-numberp
   :is-set t
-  :hints ((witness s.cxz (acl2-number$sub))))
+  :hints ((witness cxz (acl2-number$sub))))
 
 (defunz character$sub () (zsub x (acl2) (characterp x)))
 
 (register-typez character :predicate characterp
   :is-set t
-  :hints ((witness s.9qt (character$sub))))
+  :hints ((witness xqt (character$sub))))
 
 (defunz string$sub () (zsub x (acl2) (stringp x)))
 
 (register-typez string :predicate stringp
   :is-set t
-  :hints ((witness s.xss (string$sub))))
+  :hints ((witness xss (string$sub))))
 
 (defunz symbol$sub () (zsub x (acl2) (symbolp x)))
 
 (register-typez symbol :predicate symbolp
   :is-set t
-  :hints ((witness s.qr2 (symbol$sub))))
+  :hints ((witness qr2 (symbol$sub))))
 
 (register-typez acl2 :predicate acl2p
   :is-set t
-  :hints ((witness s.2yt (acl2))))
+  :hints ((witness uyt (acl2))))
 
 (register-typez atom :predicate atom)
 

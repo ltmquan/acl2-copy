@@ -64,12 +64,12 @@
 (defthmz v-omega-p-pair
   (implies (and (natp i) (natp j) (in x (v i)) (in y (v j)))
            (v-omega-p (pair x y)))
-  :hints ((witness n.6jw (+ 1 (max i j)))))
+  :hints ((witness sjw (+ 1 (max i j)))))
 
 (defthmz v-omega-p-union2
   (implies (and (natp i) (natp j) (in x (v i)) (in y (v j)))
            (v-omega-p (union2 x y)))
-  :hints ((witness n.r6m (max i j))))
+  :hints ((witness r6m (max i j))))
 
 (defthmz v-omega-pair
   (implies (and (in x (v-omega)) (in y (v-omega)))
@@ -84,7 +84,7 @@
 (defthmz v-omega-0
   (in 0 (v-omega))
   :hints (("Goal" :in-theory (enable v))
-          (witness n.hj9 1)))
+          (witness hj9 1)))
 
 ; From here on, membership in V_omega is proved by the closure rules.
 

@@ -42,10 +42,10 @@
                        (equal (cdr p) (apply f (car p))))))
   :hints (("Goal" :in-theory (enable dom$in))
           (skolemize)
-          (witness x.mnq (:tuple (car p)
+          (witness mnq (:tuple (car p)
                                  (cdr p)
                                  (apply f (car p))))
-          (witness p-b.7ey (cdr p))))
+          (witness yey (cdr p))))
 
 (in-theory (disable funp maps))
 

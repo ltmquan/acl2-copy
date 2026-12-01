@@ -11,7 +11,7 @@
   :hints (("Goal" :in-theory (enable extensionality
                                      ran$in))
           (skolemize)
-          (witness p-a.cmq sk0)))
+          (witness cmq sk0)))
 
 (defthmz inverse-id-on
   (equal (inverse (id-on a))

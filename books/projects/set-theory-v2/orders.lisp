@@ -52,7 +52,7 @@
   (implies (and (trichotomy-on a r) (subset r s))
            (trichotomy-on a s))
   :hints ((skolemize)
-          (witness a.l24 ((cons sk0 sk1) (cons sk1 sk0)))))
+          (witness l24 ((cons sk0 sk1) (cons sk1 sk0)))))
 
 (in-theory (disable trichotomy-on))
 
@@ -75,7 +75,7 @@
               (irreflexive-on a s)))
   :hints (("Goal" :cases ((irreflexive-on a (union2 r s))))
           (skolemize)
-          (witness x.tdx sk0)))
+          (witness tdx sk0)))
 
 (defthmz transitive-on-irreflexive-on-implies-not-in-cons
   (implies (and (transitive-on a r)
@@ -160,7 +160,7 @@
            (order-preserving (inverse f) b s r))
   :hints (("Goal" :in-theory (enable bijective))
           (skolemize)
-          (witness x.58n 
+          (witness j8n 
                    (:tuple (apply (inverse f) sk1)
                            (apply (inverse f) sk0)))))
 
@@ -175,7 +175,7 @@
                 (bijective g b c))
            (order-preserving (compose g f) a r u))
   :hints ((skolemize)
-          (witness x.e3h (:tuple (apply f sk1) (apply f sk0)))))
+          (witness e3h (:tuple (apply f sk1) (apply f sk0)))))
 
 (in-theory (disable order-preserving))
 
@@ -188,19 +188,19 @@
 (defthmz isomorphic-reflexive
   (isomorphic a r a r)
   :props (zfc id-on$set$prop)
-  :hints ((witness f.8db (id-on a))))
+  :hints ((witness wdb (id-on a))))
 
 (defthmz isomorphic-symmetric
   (implies (isomorphic a r b s)
            (isomorphic b s a r))
   :hints ((skolemize)
-          (witness f.27z (inverse sk0))))
+          (witness d7z (inverse sk0))))
 
 (defthmz isomorphic-transitive
   (implies (and (isomorphic a r b s) (isomorphic b s c u))
            (isomorphic a r c u))
   :props (zfc compose$set$prop cartesian$i1$prop cartesian$i2$prop)
   :hints ((skolemize)
-          (witness f.muc (compose sk0 sk1))))
+          (witness muc (compose sk0 sk1))))
 
 (in-theory (disable isomorphic))
