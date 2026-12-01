@@ -146,23 +146,6 @@
          (append (cdr (car ws)) (zt-witness-args (cdr ws))))
         (t (cons (car ws) (zt-witness-args (cdr ws))))))
 
-(defun zt-witness-list-args (ws wrld)
-
-; The terms in the list of witnesses of (witness name ws): terms, or lists of
-; terms.
-
-  (declare (xargs :mode :program))
-  (cond ((atom ws) nil)
-        ((and (consp (car ws))
-              (or (consp (car (car ws)))
-                  (not (and (symbolp (car (car ws)))
-                            (or (acl2::function-symbolp (car (car ws)) wrld)
-                                (getpropc (car (car ws)) 'acl2::macro-args
-                                          nil wrld)
-                                (eq (car (car ws)) 'quote))))))
-         (append (car ws) (zt-witness-list-args (cdr ws) wrld)))
-        (t (cons (car ws) (zt-witness-list-args (cdr ws) wrld)))))
-
 (defun zt-witness-terms (hints wrld)
 
 ; The terms in (witness name ws) and (zq-witness-all ...) hints.
@@ -170,9 +153,8 @@
   (declare (xargs :mode :program))
   (cond ((atom hints) nil)
         ((and (consp (car hints)) (eq (car (car hints)) 'witness))
-         (append (zt-witness-list-args
-                  (zq-witness-terms-list (caddr (car hints)) wrld)
-                  wrld)
+         (append (zt-witness-args
+                  (zq-witness-terms-list (caddr (car hints)) wrld))
                  (zt-witness-terms (cdr hints) wrld)))
         ((and (consp (car hints)) (eq (car (car hints)) 'zq-witness-all))
          (append (zt-witness-args (cdr (car hints)))

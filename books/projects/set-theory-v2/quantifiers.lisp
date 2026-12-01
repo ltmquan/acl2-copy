@@ -1667,21 +1667,31 @@
                              (cons (caar names-alist) acc)))
         (t (zq-calls-with-name name (cdr names-alist) acc))))
 
-(defun zq-witness-tuple-forms (terms)
+(defun zq-witnesses-fit (ws n)
+
+; Whether each witness in ws fits a quantifier with n bound variables: a
+; (:tuple term ... term) of n terms when n > 1, else a term.
+
   (declare (xargs :mode :program))
-  (if (endp terms)
-      nil
-    (cons (cons :tuple (car terms))
-          (zq-witness-tuple-forms (cdr terms)))))
+  (or (endp ws)
+      (and (let ((w (car ws)))
+             (if (> n 1)
+                 (and (consp w)
+                      (eq (car w) :tuple)
+                      (true-listp w)
+                      (eql (len (cdr w)) n))
+               (not (and (consp w) (eq (car w) :tuple)))))
+           (zq-witnesses-fit (cdr ws) n))))
 
 (defun zq-witness-terms-list (terms wrld)
 
 ; The witnesses of (witness name terms): terms itself when it is a list of
-; terms, else the one term it is.  A list whose first element is a function or
-; macro (or quote or lambda) is one term.
+; witnesses, else the one witness it is.  A list whose first element is
+; :tuple, a function or a macro (or quote or lambda) is one witness.
 
   (declare (xargs :mode :program))
   (cond ((atom terms) (list terms))
+        ((eq (car terms) :tuple) (list terms))
         ((and (symbolp (car terms))
               (or (member-eq (car terms) '(quote lambda))
                   (acl2::function-symbolp (car terms) wrld)
@@ -1721,18 +1731,22 @@
           (if (not eligible)
               (value nil)
             (er-let* ((tuples
-                       (if (and (cdr (nth 2 info))
-                                (not (acl2::true-list-listp terms)))
-                           (er soft ctx
-                               "The quantifier named ~x0 has ~x1 bound ~
-                                variables, so each witness must be a list of ~
-                                ~x1 terms, but the witnesses are ~x2."
-                               name (len (nth 2 info)) terms)
-                         (zq-elab-witnesses
-                          (if (cdr (nth 2 info))
-                              (zq-witness-tuple-forms terms)
-                            terms)
-                          ctx world state))))
+                       (cond
+                        ((zq-witnesses-fit terms (len (nth 2 info)))
+                         (zq-elab-witnesses terms ctx world state))
+                        ((cdr (nth 2 info))
+                         (er soft ctx
+                             "The quantifier named ~x0 has ~x1 bound ~
+                              variables, so each witness for it must be ~
+                              (:tuple term ... term) with ~x1 terms, but the ~
+                              witnesses are ~x2."
+                             name (len (nth 2 info)) terms))
+                        (t
+                         (er soft ctx
+                             "The quantifier named ~x0 has one bound ~
+                              variable, so each witness for it must be a ~
+                              term, not a :tuple, but the witnesses are ~x1."
+                             name terms)))))
               (let ((insts (zq-instances-for-call
                             call info
                             (zq-tuples-in-vars tuples
@@ -1752,8 +1766,9 @@
 ; call of the goal one of whose bound variables is displayed as name (in
 ; quant mode, a variable with the hash of its call, such as y.K3P) at each w.
 ; For a quantifier with one bound variable each w is a term; with several,
-; each w is a list of terms, one for each bound variable in the order
-; displayed.  It needs quant mode.
+; each w is (:tuple term ... term), one term for each bound variable in the
+; order displayed.  The list may be given as its one witness: (witness name
+; term) or (witness name (:tuple term ... term)).  It needs quant mode.
 
   (cond ((not (and (symbolp name) name (not (keywordp name))))
          (er hard 'witness
