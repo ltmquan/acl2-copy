@@ -580,16 +580,16 @@
                                       (e/d (,lemma) (,pred)))
                                      (zq-witness-all ,set-term)))))
                    (wterms (zt-witness-terms hints wrld)))
-              (cond
-               ((and is-set (null hints))
-                (er soft ctx
-                    "~x0 is declared :is-set t, but its proof obligation, ~
-                     (exists s (forall x (equal (in x s) (~x1 x)))), cannot ~
-                     be proved automatically: ~x2 is not built from types that ~
-                     are sets.  Give :hints for it, for example a witness ~
-                     hint at a set S whose elements are those of the type."
-                    name pred texp))
-               (t
+              (prog2$
+               (and is-set (null hints)
+                    (cw "~%Note: ~x0 is declared :is-set t, but ~x2 is not ~
+                         built from types that are sets, so its proof ~
+                         obligation (exists s (forall x (equal (in x s) (~x1 ~
+                         x)))) is attempted without a witness.  To prove it, ~
+                         give :hints with a witness hint at a set whose ~
+                         elements are those of the type, naming the exists as ~
+                         the checkpoint shows it (in quant mode).~%"
+                        name pred texp))
                 (value
                  (append
                   (and (not (eq core pred))
@@ -618,7 +618,7 @@
                                            '((quant-rewrite))))))))
                   (and is-set (zt-is-set-events name pred hints props wterms))
                   (list (zt-table-event name pred (and is-set t) props wterms))
-                  `((value-triple ',name)))))))))))))))))
+                  `((value-triple ',name))))))))))))))))
 
 (defmacro deftypez (name texp &rest opts)
   `(zq-quiet (deftypez-fn ',name ',texp ',opts 'deftypez state)))
@@ -645,17 +645,20 @@
           name))
      ((ztype-entry name wrld)
       (er soft ctx "~x0 is already a type." name))
-     ((and is-set (null hints))
-      (er soft ctx
-          "Register-typez ~x0 :is-set t needs :hints for its proof obligation, ~
-           for example a witness hint at a set S."
-          name))
      (t
       (let ((wterms (zt-witness-terms hints wrld)))
-        (value
+        (prog2$
+         (and is-set (null hints)
+              (cw "~%Note: ~x0 is declared :is-set t without :hints, so its ~
+                   proof obligation (exists s (forall x (equal (in x s) (~x1 ~
+                   x)))) is attempted as is.  To prove it, add a witness ~
+                   hint at a set whose elements are those of the type, naming ~
+                   the exists as the checkpoint shows it (in quant mode).~%"
+                  name pred))
+         (value
          (append (and is-set (zt-is-set-events name pred hints props wterms))
                  (list (zt-table-event name pred (and is-set t) props wterms))
-                 `((value-triple ',name)))))))))
+                 `((value-triple ',name))))))))))
 
 (defmacro register-typez (name &rest opts)
   `(zq-quiet (register-typez-fn ',name ',opts 'register-typez state)))
