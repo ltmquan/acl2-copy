@@ -83,7 +83,8 @@
            (equal (inverse (inverse r))
                   r))
   :hints (("Goal" :in-theory (enable extensionality))
-          (skolemize)))
+          (skolemize)
+          (witness p.n66 sk0)))
 
 (defunz restrict (f c)
   (zsub p f (and (consp p) (in (car p) c)))

@@ -19,7 +19,7 @@
   (implies (and (transitive-on a r)
                 (subset b a))
            (transitive-on b r))
-  :hints ((skolemize)))
+  :hints ((skolemize))
 
 (defthmz transitive-on-inter2
   (implies (and (transitive-on a r) (transitive-on a s))
