@@ -925,6 +925,41 @@
          (list* (car opts) (cadr opts) (zq-sk-options (cddr opts))))
         (t (zq-sk-options (cddr opts)))))
 
+(defun zq-fwd-flatten (body)
+
+; (mv hyps concl) for a forall body: the hypotheses of nested implies, and
+; the conclusion.
+
+  (declare (xargs :mode :program))
+  (if (and (consp body) (eq (car body) 'implies)
+           (consp (cdr body)) (consp (cddr body)))
+      (mv-let (hyps concl)
+        (zq-fwd-flatten (caddr body))
+        (mv (cons (cadr body) hyps) concl))
+    (mv nil body)))
+
+(defun zq-fwd-event (name args kind body-new opts)
+
+; The forward-chaining rule <thm>$forward of a forall: (implies (and (f xs)
+; h1 ... hn) c) for the body (implies h1 (implies ... (implies hn c))).  If
+; it is not a legal forward-chaining rule (a bound variable only in c, for
+; example), it is stored with :rule-classes nil.
+
+  (declare (xargs :mode :program))
+  (let* ((thm (zq-thm-name name kind opts))
+         (fwd (acl2::add-suffix thm "$FORWARD"))
+         (call (cons name args)))
+    (mv-let (hyps concl)
+      (zq-fwd-flatten body-new)
+      (let ((formula `(implies (and ,call ,@hyps) ,concl))
+            (hints `(("Goal" :use ,thm
+                      :in-theory (theory 'acl2::minimal-theory)))))
+        `(make-event
+          '(:or (defthm ,fwd ,formula :hints ,hints
+                  :rule-classes ((:forward-chaining :trigger-terms (,call))))
+                (defthm ,fwd ,formula :hints ,hints
+                  :rule-classes nil)))))))
+
 (defun zq-quant-events (name args kind bound body-new key dcls opts
                              verify-event tbody)
 
@@ -940,6 +975,8 @@
 ; the -necc/-suff theorem, which the witness hint uses.
 
       (in-theory (disable ,name ,(zq-thm-name name kind opts)))
+      ,@(and (eq kind 'forall)
+             (list (zq-fwd-event name args kind body-new opts)))
       ,@(and verify-event (list verify-event))
       (table zq-table ',key
              '(,name ,args ,kind ,bvars ,body-new ,dcls
