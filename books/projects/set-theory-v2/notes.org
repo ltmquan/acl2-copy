@@ -1,0 +1,124 @@
+#+title: ACL2zfc notes
+
+* QOL features
+
+** Nested quantifiers
+ - allow users to write nested quantifiers throughout ACL2zfc
+#+begin_src lisp
+  (defthmz in-union
+      (equal (in a (union x))
+             (exists y (and (in a y)
+                            (in y x)))))
+#+end_src
+ - maintains a ~zq-table~ that holds all quantifier term
+ - a quantifier term's name is generated via its outer ~defun~ or 
+ ~defthm~, and its position in the body, ie in-union$q1 for the above
+ example
+ - whenever a quantifier term is read, it's checked against the 
+ ~zq-table~ (up to variable renaming). if it's a new term, it becomes a
+ new instance in the table
+
+** Comprehension & Replacement as terms
+ - Axiom of Comprehension:
+#+begin_src lisp
+  ;; ⋂s = {x ∈ ⋃s | ∀ y. y ∈ s → x ∈ y}
+  (defunz inter (s)
+    (zsub x (union s) (forall y (implies (in y s) (in x y))))
+    :gen-in t)
+
+  ;; generates
+  (defthmz inter$set$comprehension
+    (IMPLIES
+     (FORCE (INTER$SET$PROP))
+     (EQUAL (IN X
+                (ZSUB X1 (UNION S)
+                      (FORALL Y1 (IMPLIES (IN Y1 S) (IN X1 Y1)))))
+            (AND (IN X (UNION S))
+                 (FORALL Y1 (IMPLIES (IN Y1 S) (IN X Y1)))))))
+#+end_src
+
+ - Axiom of Replacement
+#+begin_src lisp
+  ;; dom r = {(car p) | p ∈ {q ∈ r | (consp q)}}
+  ;;       = {(car p) | p ∈ r ∧ (consp p)}
+  (defunz dom (r)
+    (zimg p (zsub q r (consp q)) (car p))
+    :gen-in t)
+
+  ;; generates
+  (defthmz dom$set$replacement
+    (IMPLIES (FORCE (DOM$SET$PROP))
+             (EQUAL (IN Y
+                        (ZIMG P1 (ZSUB Q1 R (CONSP Q1))
+                              (CAR P1)))
+                    (EXISTS P1
+                            (AND (IN P1 (ZSUB Q1 R (CONSP Q1)))
+                                 (EQUAL Y (CAR P1)))))))
+
+  ;; and
+  (defthmz dom$set$member
+    (IMPLIES (AND (IN P (ZSUB Q1 R (CONSP Q1)))
+                  (FORCE (DOM$SET$PROP)))
+             (IN (CAR P)
+                 (ZIMG P1 (ZSUB Q1 R (CONSP Q1))
+                       (CAR P1))))
+#+end_src
+
+ - similarly to nested quantifiers, we have tables ~zs-table~ and
+   ~zi-table~ for ~zsub~ terms and ~zimg~ terms
+
+** ~defunz~
+ - similar to defun but allows nested quantifiers, ~zsub~ and ~zimg~
+   terms, and allows ~gen-in~ which auto generates an ~in-NAME~ rule
+#+begin_src lisp
+  ;; for example, the above defunz of inter generates
+  (defthmz inter$in
+    (IMPLIES (AND (FORCE (ZFC))
+                  (FORCE (INTER$SET$PROP)))
+             (EQUAL (IN X (INTER S))
+                    (AND (EXISTS Y1 (AND (IN X Y1) (IN Y1 S)))
+                         (FORALL Y1 (IMPLIES (IN Y1 S) (IN X Y1))))))
+#+end_src
+
+* Computed hints
+
+** ~skolem~
+ - opens ~forall~'s at the conclusion and ~exists~'s at the hyps
+#+begin_src lisp
+  (defthmz subset-transitive
+    (implies (and (subset x y) (subset y z))
+             (subset x z))
+    :rule-classes (:rewrite :forward-chaining)
+    :hints ((skolemize)))
+#+end_src
+
+** ~witness~
+ - provides a witness for ~exists~'s at the conclusion or ~forall~'s at
+   the hyps
+ - works by specifying the label for the quantifier terms
+ - labels are generated via a hashing function on the term
+#+begin_src lisp
+  (defthmz isomorphic-symmetric
+    (implies (isomorphic a r b s)
+             (isomorphic b s a r))
+    :hints ((skolemize)
+            (witness d7z (inverse sk0))))
+#+end_src
+
+** ~have~
+ - adds a term that is "read-only" to the goal, eg it can be used for 
+   hyps relief but cannot be simplified
+ - uses ACL2's ~hide~
+ - WIP
+
+** ~quant-rewrite~
+ - rewriting inside quantifiers
+ - uses ~rewrite$~ to rewrite inside bodies of quantifier terms
+ - also has quantier "laws" for pushing quantifiers inwards or outwards
+ - WIP
+#+begin_src lisp
+(defthmz qr-example
+  (equal (subset (inter2 a b) c)
+         (forall y (implies (and (in y a) (in y b)) (in y c))))
+  :hints ((quant-rewrite)))
+#+end_src
