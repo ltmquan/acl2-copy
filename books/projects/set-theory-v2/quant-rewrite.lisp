@@ -52,7 +52,8 @@
 ;   - for set-builders, extensionality for C and C', and the definitions of
 ;     (subset C C') and (subset C' C) at their witnesses.
 ;
-; Then the verified clause processor generalize-termlist-cp
+; Then the verified clause processor zqr-beta-cp (below) beta-reduces the
+; definitions, and the verified clause processor generalize-termlist-cp
 ; (clause-processors/generalize) replaces the calls and the witnesses by fresh
 ; variables, so what is left is about the bodies at the witnesses.  The hint
 ; stays active in that goal: the inner calls of nested quantifiers and
@@ -60,7 +61,7 @@
 ; witnesses, and are replaced and justified in the same way (up to
 ; *zqr-depth* levels).  What remains is proved by ACL2.
 ;
-; So nothing is trusted beyond ACL2 and two verified clause processors (no
+; So nothing is trusted beyond ACL2 and three verified clause processors (no
 ; trust tag): the planner only proposes.
 
 (in-package "ZF")
