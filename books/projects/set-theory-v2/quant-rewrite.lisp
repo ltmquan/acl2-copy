@@ -860,9 +860,11 @@
     (if (member-equal formula old)
         state
       (prog2$
-       (cw "~|Quant-rewrite: no function matches~%  ~x0~%Define one first, ~
-            for example with~%  ~x1~%or use with-quant-functions.~%"
-           formula (list 'defquants formula))
+       (and (not (zqr-global 'zqr-quiet-missing state))
+            (cw "~|Quant-rewrite: no function matches~%  ~x0~%Define one ~
+                 first, for example with~%  ~x1~%or use ~
+                 with-quant-functions.~%"
+                formula (list 'defquants formula)))
        (f-put-global 'zqr-missing (append old (list formula)) state)))))
 
 (defun zqr-note-prop (prop state)
@@ -1445,7 +1447,7 @@
                                     depth names ctx wrld state)))
          (cond
           ((null r) (value nil))
-          ((and (eq (car r) :none) (eq (nth 6 r) :same)) (value nil))
+          ((and (eq (car r) :none) (eq (nth 5 r) :same)) (value nil))
           ((eq (car r) :none)
            ; (:none (exists (x2) body) ...): report it as an image if it is
            ; one.
@@ -2446,7 +2448,8 @@
   (let ((ctx 'gen-in))
     (er-let* ((kws (zqr-goal-rewrite-hints hints ctx state))
               (p (state-global-let*
-                  ((zqr-rewrite-hints kws))
+                  ((zqr-rewrite-hints kws)
+                   (zqr-quiet-missing retry))
                   (zqr-membership-plan name ctx state))))
       (let ((x (nth 0 p))
             (m (nth 1 p))
