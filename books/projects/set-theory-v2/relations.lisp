@@ -6,6 +6,7 @@
 
 (set-quant-mode t)
 
+;; ⋃{{⟨x,y⟩ | y ∈ b} | x ∈ a} = {⟨x,y⟩ | x ∈ a, y ∈ b}
 (defunz cartesian (a b)
   (union (zimg x a (zimg y b (cons x y))))
   :gen-in t)

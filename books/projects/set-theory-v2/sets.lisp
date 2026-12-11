@@ -51,6 +51,14 @@
   (inter (pair x y))
   :gen-in t)
 
+(defthmz inter2-commute
+  (equal (inter2 x y)
+         (inter2 y x))
+  :hints (("Goal" :in-theory (enable extensionality))
+          (skolemize)
+          (witness q78 (y x))
+          (witness ufw (x y))))
+
 (in-theory (disable inter2))
 
 (defunz diff (x y)
@@ -137,3 +145,14 @@
            (in (min-in (diff b a)) b))
   :hints (("Goal" :use (:instance in-min-in-when-subset
                                   (a (diff b a))))))
+
+(defthmz in-irreflexive
+  (not (in x x))
+  :hints (("Goal" :use ((:instance min-in-1 (z (singleton x)))
+                        (:instance min-in-2 (z (singleton x)) (a x))))))
+
+(defthmdz inter2-not-in-both
+  (implies (in (inter2 a b) a)
+           (not (in (inter2 a b) b)))
+  :hints (("Goal" :use (:instance in-irreflexive (x (inter2 a b)))
+                  :in-theory (disable in-irreflexive))))

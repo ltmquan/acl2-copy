@@ -33,11 +33,6 @@
 
 ;;; ordinal x and y in x => ordinal y
 
-(defthmz in-irreflexive
-  (not (in x x))
-  :hints (("Goal" :use ((:instance min-in-1 (z (singleton x)))
-                        (:instance min-in-2 (z (singleton x)) (a x))))))
-
 (defthmz in-transitive-when-total-order-on
   (implies (and (total-order-on x (in-rel x))
                 (in u x) (in v x) (in w x)
@@ -89,7 +84,8 @@
                 (in y x))
            (ordinalp y))
   :hints (("Goal" :in-theory (disable ordinalp)
-                  :expand (ordinalp y))))
+                  :expand (ordinalp y)))
+  :rule-classes (:rewrite :forward-chaining))
 
 ;;; ordinal x => ordinal (x ∪ {x})
 
@@ -173,4 +169,25 @@
                 (subset a b)
                 (not (equal a b)))
            (in a b))
-  :hints ((have (equal (min-in (diff b a)) a))))
+  :props (zfc diff$set$prop)
+  :hints (("Goal" :use (min-in-diff-when-proper-subset-ordinal
+                        in-min-in-diff-1))))
+
+;; ordinal trichotomy
+
+(defthmz in-trichotomy-when-ordinal
+  (implies (and (ordinalp a) (ordinalp b)
+                (not (in a b))
+                (not (equal a b)))
+           (in b a))
+  :props (zfc inter$set$prop diff$set$prop)
+  :hints (("Goal" :cases ((equal (inter2 a b) b) (equal (inter2 a b) a))
+                  :use (:instance in-irreflexive (x (inter2 a b)))
+                  :in-theory (disable in-irreflexive))))
+
+;; ordinal transitive
+
+(defthmz in-transitive-when-ordinal
+  (implies (and (in x y) (in y z)
+                (ordinalp z))
+           (in x z)))
