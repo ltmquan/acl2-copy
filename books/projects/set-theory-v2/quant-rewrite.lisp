@@ -1173,9 +1173,9 @@
       (('if h c ''t)
        (er-let* ((c2 (zqr-rewrite-term c (append hyps (zqr-conjuncts h))
                                        ctx state)))
-         (value (if (equal c2 c)
-                    new
-                  (zqr-normalize (list 'if h c2 acl2::*t*))))))
+         (value (cond ((equal c2 c) new)
+                      ((equal c2 acl2::*t*) acl2::*t*)
+                      (t (zqr-normalize (list 'if h c2 acl2::*t*)))))))
       (& (value new)))))
 
 (defun zqr-hyp-p (prop hyps)
